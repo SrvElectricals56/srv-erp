@@ -1,0 +1,165 @@
+{
+    "actions": [],
+    "allow_rename": 0,
+    "autoname": "hash",
+    "doctype": "DocType",
+    "engine": "InnoDB",
+    "field_order": [
+        "source_row_key",
+        "source_document_type",
+        "source_document",
+        "source_row_type",
+        "source_row",
+        "posting_datetime",
+        "company",
+        "item_code",
+        "qty",
+        "stock_uom",
+        "item_expense",
+        "cost_status",
+        "unit_cost",
+        "total_cost",
+        "note",
+        "components",
+        "source_status"
+    ],
+    "fields": [
+        {
+            "fieldname": "source_row_key",
+            "fieldtype": "Data",
+            "hidden": 1,
+            "label": "Source Row Key",
+            "read_only": 1,
+            "unique": 1
+        },
+        {
+            "fieldname": "source_document_type",
+            "fieldtype": "Link",
+            "label": "Source Document Type",
+            "options": "DocType",
+            "read_only": 1,
+            "reqd": 1
+        },
+        {
+            "fieldname": "source_document",
+            "fieldtype": "Dynamic Link",
+            "label": "Source Document",
+            "options": "source_document_type",
+            "read_only": 1,
+            "reqd": 1
+        },
+        {
+            "fieldname": "source_row_type",
+            "fieldtype": "Link",
+            "label": "Source Row Type",
+            "options": "DocType",
+            "read_only": 1,
+            "reqd": 1
+        },
+        {
+            "fieldname": "source_row",
+            "fieldtype": "Dynamic Link",
+            "label": "Source Row",
+            "options": "source_row_type",
+            "read_only": 1,
+            "reqd": 1
+        },
+        {
+            "fieldname": "posting_datetime",
+            "fieldtype": "Datetime",
+            "label": "Posting Date and Time",
+            "read_only": 1,
+            "reqd": 1
+        },
+        {
+            "fieldname": "company",
+            "fieldtype": "Link",
+            "label": "Company",
+            "options": "Company",
+            "read_only": 1
+        },
+        {
+            "fieldname": "item_code",
+            "fieldtype": "Link",
+            "label": "Item",
+            "options": "Item",
+            "read_only": 1,
+            "reqd": 1
+        },
+        {
+            "fieldname": "qty",
+            "fieldtype": "Float",
+            "label": "Inward Qty",
+            "precision": "6",
+            "read_only": 1,
+            "reqd": 1
+        },
+        {
+            "fieldname": "stock_uom",
+            "fieldtype": "Link",
+            "label": "Stock UOM",
+            "options": "UOM",
+            "read_only": 1
+        },
+        {
+            "fieldname": "item_expense",
+            "fieldtype": "Link",
+            "description": "Trace link to the current Item Expense record. The copied snapshot values remain historical.",
+            "label": "Source Item Expense",
+            "options": "Item Expense",
+            "read_only": 1
+        },
+        {
+            "fieldname": "cost_status",
+            "fieldtype": "Select",
+            "label": "Cost Status",
+            "options": "Captured\nMissing",
+            "read_only": 1,
+            "reqd": 1
+        },
+        {
+            "fieldname": "unit_cost",
+            "fieldtype": "Float",
+            "label": "Manufacturing Cost per Stock UOM",
+            "precision": "6",
+            "read_only": 1
+        },
+        {
+            "fieldname": "total_cost",
+            "fieldtype": "Float",
+            "label": "Manufacturing Cost Total",
+            "precision": "6",
+            "read_only": 1
+        },
+        {
+            "fieldname": "note",
+            "fieldtype": "Small Text",
+            "label": "Note",
+            "read_only": 1
+        },
+        {
+            "fieldname": "components",
+            "fieldtype": "Table",
+            "label": "Cost Breakdown",
+            "options": "Expenses",
+            "read_only": 1
+        },
+        {
+            "fieldname": "source_status",
+            "fieldtype": "Select",
+            "label": "Source Status",
+            "options": "Active\nCancelled",
+            "read_only": 1,
+            "reqd": 1
+        }
+    ],
+    "links": [],
+    "module": "Srv Erp",
+    "name": "Item Expense Snapshot",
+    "permissions": [],
+    "quick_entry": 0,
+    "sort_field": "posting_datetime",
+    "sort_order": "DESC",
+    "states": [],
+    "track_changes": 0
+}
