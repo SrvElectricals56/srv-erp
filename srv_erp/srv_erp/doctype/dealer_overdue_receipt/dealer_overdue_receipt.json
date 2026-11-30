@@ -135,6 +135,10 @@
  ],
  "permissions": [
   {
+   "role": "Overdues",
+   "read": 1
+  },
+  {
    "role": "Accounts Manager",
    "read": 1,
    "create": 1,

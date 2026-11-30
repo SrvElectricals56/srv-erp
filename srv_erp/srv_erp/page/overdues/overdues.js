@@ -1,4 +1,4 @@
-// OVERDUES_MANUAL_REGISTER_V22
+// OVERDUES_MANUAL_REGISTER_V23
 frappe.provide("srv_erp.overdues");
 
 frappe.pages["overdues"].on_page_load = function (wrapper) {
@@ -80,17 +80,17 @@ srv_erp.overdues.Page = class {
 			.add(this.filters.fields_dict.clear.$wrapper)
 			.wrapAll('<div class="overdues-filter-actions"></div>');
 		this.$status = $('<div class="text-muted overdues-note" role="status"></div>').appendTo(
-			this.$root
+			this.$root,
 		);
 		this.$summary = $('<div class="overdues-summary"></div>').appendTo(this.$root);
 		this.$ageing = $(
-			'<div class="overdues-ageing" aria-label="Ageing buckets"></div>'
+			'<div class="overdues-ageing" aria-label="Ageing buckets"></div>',
 		).appendTo(this.$root);
 		this.$card = $('<div class="frappe-card overdues-table-card"></div>').appendTo(this.$root);
 		const $tools = $(
 			'<div class="overdues-table-tools"><h4>' +
 				__("Overdue balances") +
-				'</h4><div class="overdues-local-filters"></div></div>'
+				'</h4><div class="overdues-local-filters"></div></div>',
 		).appendTo(this.$card);
 		const parent = $tools.find(".overdues-local-filters")[0];
 		this.local = {};
@@ -140,7 +140,7 @@ srv_erp.overdues.Page = class {
 		}
 		this.local.search.$input.on(
 			"input",
-			frappe.utils.debounce(() => this.localChange(), 200)
+			frappe.utils.debounce(() => this.localChange(), 200),
 		);
 		this.$tags = $('<div class="overdues-meta"></div>').appendTo(this.$card);
 		this.$table = $('<div class="overdues-scroll"></div>').appendTo(this.$card);
@@ -150,22 +150,25 @@ srv_erp.overdues.Page = class {
 			this.local.age.set_value(this.local.age.get_value() === bucket ? "Any age" : bucket);
 		});
 		this.$root.on("click", "[data-party]", (event) =>
-			this.showParty(event.currentTarget.dataset.party)
+			this.showParty(event.currentTarget.dataset.party),
 		);
 		this.$root.on("click", "[data-page]", (event) => {
 			this.number += Number(event.currentTarget.dataset.page);
 			this.render();
 		});
 		this.$root.on("click", "[data-clear-local]", () => this.clearLocal());
-		this.page.set_primary_action(__("Add Overdue"), () => this.addEntry(), "add");
+		this.$addOverdue = this.page
+			.set_primary_action(__("Add Overdue"), () => this.addEntry(), "add")
+			.hide();
 		this.page.add_inner_button(__("Refresh"), () => this.refresh());
 		this.page.add_inner_button(__("Dealer Overdue Receipt"), () =>
-			frappe.set_route("List", "Dealer Overdue Receipt")
+			frappe.set_route("List", "Dealer Overdue Receipt"),
 		);
-		this.page
+		this.$addReceived = this.page
 			.set_secondary_action(__("Add Received Amount"), () => this.receiveAmount(), "add")
 			.removeClass("btn-default")
-			.addClass("btn-primary");
+			.addClass("btn-primary")
+			.hide();
 		this.$status.text(__("Apply filters to load balances."));
 	}
 
@@ -197,15 +200,17 @@ srv_erp.overdues.Page = class {
 			});
 			if (token !== this.request) return;
 			this.data = response.message;
+			this.$addOverdue.toggle(!!this.data.can_create);
+			this.$addReceived.toggle(!!this.data.can_receive);
 			this.applied = { ...filters, company: this.data.company };
 			this.rows = this.data.rows || [];
 			this.number = 1;
 			this.$status.text(
 				`${this.data.company} · ${__("Ageing Date")} ${frappe.datetime.str_to_user(
-					this.data.report_date
+					this.data.report_date,
 				)} · ${__("Updated")} ${frappe.datetime.str_to_user(
-					this.data.generated_at
-				)} · ${__("All amounts in")} ${this.data.currency}`
+					this.data.generated_at,
+				)} · ${__("All amounts in")} ${this.data.currency}`,
 			);
 			this.render();
 		} catch (_) {
@@ -213,13 +218,13 @@ srv_erp.overdues.Page = class {
 			this.rows = [];
 			this.$status.text(
 				__(
-					"Unable to load manual entries. Check your permissions and connection, then refresh."
-				)
+					"Unable to load manual entries. Check your permissions and connection, then refresh.",
+				),
 			);
 			this.$table.html(
 				'<div class="overdues-error">' +
 					__("Balances are unavailable. No old results are being shown.") +
-					"</div>"
+					"</div>",
 			);
 		} finally {
 			if (token === this.request) this.$root.removeAttr("aria-busy");
@@ -258,12 +263,12 @@ srv_erp.overdues.Page = class {
 		return days <= 30
 			? "1–30"
 			: days <= 60
-			? "31–60"
-			: days <= 90
-			? "61–90"
-			: days <= 120
-			? "91–120"
-			: "120+";
+				? "31–60"
+				: days <= 90
+					? "61–90"
+					: days <= 120
+						? "91–120"
+						: "120+";
 	}
 	filtered() {
 		const query = (this.local.search.get_value() || "").trim().toLocaleLowerCase();
@@ -280,7 +285,7 @@ srv_erp.overdues.Page = class {
 						.includes(query)) &&
 				(age === "Any age" ||
 					(row.overdue > 0 && this.bucket(row.days_overdue) === age)) &&
-				row.outstanding >= minimum
+				row.outstanding >= minimum,
 		);
 	}
 	rowStatus(row) {
@@ -314,7 +319,7 @@ srv_erp.overdues.Page = class {
 
 	link(doctype, name, label) {
 		return `<a href="/app/${frappe.router.slug(doctype)}/${encodeURIComponent(
-			name
+			name,
 		)}">${this.esc(label || name)}</a>`;
 	}
 	render() {
@@ -337,14 +342,14 @@ srv_erp.overdues.Page = class {
 			metrics
 				.map(
 					([label, value]) =>
-						`<div class="frappe-card overdues-metric"><span class="text-muted">${label}</span><strong>${value}</strong></div>`
+						`<div class="frappe-card overdues-metric"><span class="text-muted">${label}</span><strong>${value}</strong></div>`,
 				)
-				.join("")
+				.join(""),
 		);
 		// Bucket amounts ignore the selected bucket, while retaining search/minimum.
 		const selected = this.local.age.get_value();
 		const bucketRows = this.rows.filter(
-			(row) => row.overdue > 0 && this.matchesStatus(row) && this.matchesWithoutAge(row)
+			(row) => row.overdue > 0 && this.matchesStatus(row) && this.matchesWithoutAge(row),
 		);
 		this.$ageing.html(
 			this.buckets
@@ -357,10 +362,10 @@ srv_erp.overdues.Page = class {
 						}"><span>${bucket} ${__("days")}</span><strong>${this.money(
 							bucketRows
 								.filter((row) => this.bucket(row.days_overdue) === bucket)
-								.reduce((sum, row) => sum + row.overdue, 0)
-						)}</strong></button>`
+								.reduce((sum, row) => sum + row.overdue, 0),
+						)}</strong></button>`,
 				)
-				.join("")
+				.join(""),
 		);
 		const tags = Object.entries({
 			[__("Dealer / Party")]: this.applied.customer,
@@ -379,15 +384,15 @@ srv_erp.overdues.Page = class {
 				.map(
 					([key, value]) =>
 						`<span class="indicator-pill gray">${this.esc(key)}: ${this.esc(
-							value
-						)}</span>`
+							value,
+						)}</span>`,
 				)
 				.join("") +
 				(tags.length
 					? '<button class="btn btn-xs btn-default" data-clear-local>' +
-					  __("Clear search / ageing") +
-					  "</button>"
-					: "")
+						__("Clear search / ageing") +
+						"</button>"
+					: ""),
 		);
 		const invoiceView = this.local.view.get_value() === "Manual Entries";
 		const records = invoiceView ? rows : parties;
@@ -404,7 +409,7 @@ srv_erp.overdues.Page = class {
 					__("Received"),
 					__("Remaining"),
 					__("Status"),
-			  ]
+				]
 			: [
 					__("Dealer / Party"),
 					__("Entries"),
@@ -413,40 +418,40 @@ srv_erp.overdues.Page = class {
 					__("Remaining"),
 					__("Overdue"),
 					__("Details"),
-			  ];
+				];
 		const body = slice
 			.map((row) =>
 				invoiceView
 					? `<tr><td class="overdues-party-name">${this.link(
 							"Customer",
 							row.customer,
-							row.customer_name
-					  )}</td><td>${this.link("Dealer Overdue", row.voucher_no)}</td><td>${this.esc(
-							row.reference_no || "—"
-					  )}</td><td>${this.esc(
-							frappe.datetime.str_to_user(row.due_date)
-					  )}</td><td>${this.money(row.amount)}</td><td>${this.money(
-							row.paid
-					  )}</td><td>${this.money(
-							row.outstanding
-					  )}</td><td><span class="indicator-pill ${
+							row.customer_name,
+						)}</td><td>${this.link("Dealer Overdue", row.voucher_no)}</td><td>${this.esc(
+							row.reference_no || "—",
+						)}</td><td>${this.esc(
+							frappe.datetime.str_to_user(row.due_date),
+						)}</td><td>${this.money(row.amount)}</td><td>${this.money(
+							row.paid,
+						)}</td><td>${this.money(
+							row.outstanding,
+						)}</td><td><span class="indicator-pill ${
 							row.overdue > 0 ? "red" : row.outstanding > 0 ? "orange" : "green"
-					  }">${__(this.rowStatus(row))}${
+						}">${__(this.rowStatus(row))}${
 							row.overdue > 0 ? " · " + row.days_overdue + " " + __("days") : ""
-					  }</span></td></tr>`
+						}</span></td></tr>`
 					: `<tr><td class="overdues-party-name">${this.link(
 							"Customer",
 							row.customer,
-							row.customer_name
-					  )}<div class="text-muted small">${this.esc(row.customer)}</div></td><td>${
+							row.customer_name,
+						)}<div class="text-muted small">${this.esc(row.customer)}</div></td><td>${
 							row.entries
-					  }</td><td>${this.money(row.amount)}</td><td>${this.money(
-							row.paid
-					  )}</td><td>${this.money(row.outstanding)}</td><td>${this.money(
-							row.overdue
-					  )}</td><td><button class="btn btn-xs btn-default" data-party="${this.esc(
-							row.customer
-					  )}">${__("View balances")}</button></td></tr>`
+						}</td><td>${this.money(row.amount)}</td><td>${this.money(
+							row.paid,
+						)}</td><td>${this.money(row.outstanding)}</td><td>${this.money(
+							row.overdue,
+						)}</td><td><button class="btn btn-xs btn-default" data-party="${this.esc(
+							row.customer,
+						)}">${__("View balances")}</button></td></tr>`,
 			)
 			.join("");
 		this.$table.html(
@@ -456,9 +461,9 @@ srv_erp.overdues.Page = class {
 						.join("")}</tr></thead><tbody>${body}</tbody></table>`
 				: '<div class="overdues-empty">' +
 						__(
-							"No manual entries match these filters. Use Add Overdue to create one."
+							"No manual entries match these filters. Use Add Overdue to create one.",
 						) +
-						"</div>"
+						"</div>",
 		);
 		this.$footer.html(
 			`<span class="text-muted">${records.length} ${
@@ -469,14 +474,14 @@ srv_erp.overdues.Page = class {
 				this.number <= 1 ? "disabled" : ""
 			}>${__("Previous")}</button> <button class="btn btn-default btn-sm" data-page="1" ${
 				this.number >= pages ? "disabled" : ""
-			}>${__("Next")}</button></div>`
+			}>${__("Next")}</button></div>`,
 		);
 		this.$footer.append(
 			$('<p class="text-muted small overdues-note"></p>').text(
 				__(
-					"Manual register only. Use Add Received Amount to enter a payment. Recorded Smart DSR collections also reduce the balance and create linked receipts. Ageing Date changes the days overdue; received amounts reflect current updates. Minimum amount applies per entry."
-				)
-			)
+					"Manual register only. Use Add Received Amount to enter a payment. Recorded Smart DSR collections also reduce the balance and create linked receipts. Ageing Date changes the days overdue; received amounts reflect current updates. Minimum amount applies per entry.",
+				),
+			),
 		);
 	}
 	matchesWithoutAge(row) {
@@ -502,31 +507,31 @@ srv_erp.overdues.Page = class {
 		const totals = this.parties(rows)[0];
 		dialog.fields_dict.balances.$wrapper.html(
 			`<p>${this.link("Customer", customer)}</p><p>${__(
-				"Total Amount"
+				"Total Amount",
 			)}: <strong>${this.money(totals.amount)}</strong> · ${__(
-				"Received"
+				"Received",
 			)}: <strong>${this.money(totals.paid)}</strong> · ${__(
-				"Remaining"
+				"Remaining",
 			)}: <strong>${this.money(
-				totals.outstanding
+				totals.outstanding,
 			)}</strong></p><div class="overdues-invoice-scroll"><table class="table table-bordered"><thead><tr><th>${__(
-				"Manual Entry"
+				"Manual Entry",
 			)}</th><th>${__("Reference")}</th><th>${__("Due Date")}</th><th>${__(
-				"Total Amount"
+				"Total Amount",
 			)}</th><th>${__("Received")}</th><th>${__("Remaining")}</th></tr></thead><tbody>${rows
 				.map(
 					(row) =>
 						`<tr><td>${this.link("Dealer Overdue", row.voucher_no)}</td><td>${this.esc(
-							row.reference_no || "—"
+							row.reference_no || "—",
 						)}</td><td>${this.esc(
-							frappe.datetime.str_to_user(row.due_date)
+							frappe.datetime.str_to_user(row.due_date),
 						)}</td><td>${this.money(row.amount)}</td><td>${this.money(
-							row.paid
-						)}</td><td>${this.money(row.outstanding)}</td></tr>`
+							row.paid,
+						)}</td><td>${this.money(row.outstanding)}</td></tr>`,
 				)
 				.join("")}</tbody></table></div><p class="text-muted small">${__(
-				"Use Add Received Amount to add a payment, or open an entry to view its details. Changes are tracked in the entry history."
-			)}</p>`
+				"Use Add Received Amount to add a payment, or open an entry to view its details. Changes are tracked in the entry history.",
+			)}</p>`,
 		);
 		if (this.data.can_create)
 			dialog.set_primary_action(__("Add Overdue"), () => {
@@ -534,7 +539,7 @@ srv_erp.overdues.Page = class {
 				this.addEntry(customer);
 			});
 		const $actions = $('<div class="overdues-meta"></div>').appendTo(
-			dialog.fields_dict.balances.$wrapper
+			dialog.fields_dict.balances.$wrapper,
 		);
 		$('<button type="button" class="btn btn-default btn-sm"></button>')
 			.text(__("Receipt History"))
@@ -707,7 +712,7 @@ srv_erp.overdues.Page = class {
 					options:
 						'<p class="text-muted">' +
 						__(
-							"The amount will be applied to this dealer’s oldest unpaid entries first, across all entries for this dealer."
+							"The amount will be applied to this dealer’s oldest unpaid entries first, across all entries for this dealer.",
 						) +
 						"</p>",
 				},

@@ -1,6 +1,24 @@
 /* Display recorded observations; never infer roads or change reimbursement distance. */
 (() => {
 	"use strict";
+	const coordinate = (value, limit) =>
+		value !== null &&
+		value !== undefined &&
+		typeof value !== "boolean" &&
+		String(value).trim() !== "" &&
+		Number.isFinite(Number(value)) &&
+		Math.abs(Number(value)) <= limit;
+	const usableLocation = (point) =>
+		coordinate(point.latitude, 90) &&
+		coordinate(point.longitude, 180) &&
+		(point.accuracy == null ||
+			point.accuracy === "" ||
+			(Number.isFinite(Number(point.accuracy)) && Number(point.accuracy) >= 0)) &&
+		!(
+			Number(point.latitude) === 0 &&
+			Number(point.longitude) === 0 &&
+			!(Number(point.accuracy) > 0)
+		);
 	const markup = () =>
 		`<section class="dsr-route-section"><div class="dsr-route-toolbar"><h3>Travelled Route</h3><button type="button" data-route-refresh>Refresh Route</button><button type="button" data-route-fit>Show Full Route</button></div><p data-route-status role="status">Loading recorded GPS route…</p><div class="dsr-route-map" data-route-map role="region" aria-label="Salesperson travelled route map"></div><div class="dsr-route-legend"><span>Verified travel</span><span class="approximate">Approximate travel</span><span class="gap">Gaps are not connected</span></div><p class="hint">Recorded GPS points show the observed journey, not an exact road route. Green: start · Purple: dealer stops · Red: end · Blue: latest location. Active duties refresh every 30 seconds.</p><p class="hint" data-route-tiles></p></section>`;
 	function mount(dialog, fetchRoute) {
@@ -72,19 +90,27 @@
 				if (!window.L) throw Error("Map library unavailable. Reload this page to retry.");
 				const data = await fetchRoute();
 				if (disposed || !section.isConnected) return;
-				const points = data.points || [],
-					visits = data.visits || [];
+				const recordedPoints = data.points || [],
+					recordedVisits = data.visits || [];
+				const points = recordedPoints.filter(usableLocation),
+					visits = recordedVisits.filter(usableLocation);
+				const skippedPoints = recordedPoints.length - points.length,
+					skippedVisits = recordedVisits.length - visits.length;
 				status.textContent = `${points.length} GPS points · ${
-					visits.length
+					recordedVisits.length
 				} dealer stops · ${(data.gaps || []).length} tracking gaps · Verified: ${Number(
-					data.verified_km || 0
+					data.verified_km || 0,
 				).toFixed(2)} KM · Estimated: ${Number(
-					data.estimated_km ?? data.verified_km ?? 0
+					data.estimated_km ?? data.verified_km ?? 0,
 				).toFixed(2)} KM${
 					points.length
 						? " · Latest GPS: " + date(points[points.length - 1].captured_at)
 						: " · No GPS route recorded for this duty"
 				}`;
+				if (skippedPoints)
+					status.textContent += ` · ${skippedPoints} GPS point(s) without a usable location are not plotted`;
+				if (skippedVisits)
+					status.textContent += ` · ${skippedVisits} dealer stop(s) without a usable location are not plotted`;
 				if (!points.length && !visits.length) {
 					canvas.hidden = true;
 					if (layers) layers.clearLayers();
@@ -122,7 +148,22 @@
 					layers.clearLayers();
 					bounds = L.latLngBounds([]);
 					points.forEach((point) => bounds.extend([point.latitude, point.longitude]));
+					const locations = new Set(
+						points.map(
+							(point) => `${Number(point.latitude)},${Number(point.longitude)}`,
+						),
+					);
 					for (const segment of data.segments || []) {
+						if (
+							!segment.coordinates?.length ||
+							segment.coordinates.some(
+								(pair) =>
+									!coordinate(pair[0], 90) ||
+									!coordinate(pair[1], 180) ||
+									!locations.has(`${Number(pair[0])},${Number(pair[1])}`),
+							)
+						)
+							continue;
 						L.polyline(segment.coordinates, {
 							color: segment.kind === "verified" ? "#2563eb" : "#d97706",
 							weight: 4,
@@ -133,9 +174,9 @@
 									`${
 										segment.kind === "verified" ? "Verified" : "Approximate"
 									} travel: ${date(segment.started_at)} → ${date(
-										segment.ended_at
-									)}`
-								)
+										segment.ended_at,
+									)}`,
+								),
 							)
 							.addTo(layers);
 					}
@@ -156,17 +197,19 @@
 							visit,
 							"#7c3aed",
 							`Dealer stop ${index + 1}: ${visit.customer} · ${date(
-								visit.arrived_at
-							)} → ${date(visit.departed_at)} · ${visit.status}`
+								visit.arrived_at,
+							)} → ${date(visit.departed_at)} · ${visit.status}`,
 						);
 					}
-					for (const gap of data.gaps || [])
+					for (const gap of data.gaps || []) {
+						if (!usableLocation(gap)) continue;
 						marker(
 							gap,
 							"#64748b",
 							`${gap.reason}: ${date(gap.from)} → ${date(gap.to)}`,
-							4
+							4,
 						);
+					}
 					if (points.length) {
 						const first = points[0],
 							last = points[points.length - 1];
@@ -174,9 +217,9 @@
 							first,
 							"#16a34a",
 							`First recorded location · ${date(
-								first.captured_at
+								first.captured_at,
 							)} · Accuracy ±${Math.round(first.accuracy)} m`,
-							9
+							9,
 						);
 						marker(
 							last,
@@ -184,9 +227,9 @@
 							`${
 								data.status === "Active" ? "Latest" : "Last recorded"
 							} location · ${date(last.captured_at)} · Accuracy ±${Math.round(
-								last.accuracy
+								last.accuracy,
 							)} m`,
-							8
+							8,
 						);
 						L.circle([last.latitude, last.longitude], {
 							radius: Math.min(Number(last.accuracy), 5000),
