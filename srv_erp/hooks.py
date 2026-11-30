@@ -43,11 +43,13 @@ app_include_js = [
 	"/assets/srv_erp/js/customer_quick_entry.js?v=20261127-customer-personal-dates-2",
 	"/assets/srv_erp/js/dynamic_item_request.js",
 	"grid_overrides.bundle.js",
-	"/assets/srv_erp/js/smart_dsr_search.js?v=20261123-1",
-	"/assets/srv_erp/js/overdues_cache.js?v=22",
+	"/assets/srv_erp/js/smart_dsr_search.js?v=20261130-role-access-1",
+	"/assets/srv_erp/js/overdues_cache.js?v=23",
 ]
 
 boot_session = [
+	"srv_erp.smart_dsr.access.add_access_to_boot",
+	"srv_erp.overdues_permissions.add_access_to_boot",
 	"srv_erp.smart_dsr.home.boot_session",
 	"srv_erp.smart_dsr.admin_permissions.add_admin_access_to_boot",
 	"srv_erp.grid_column_templates.add_grid_column_templates_to_boot",

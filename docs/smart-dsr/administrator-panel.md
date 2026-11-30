@@ -9,9 +9,11 @@ Sign in using the existing Frappe login at `/login?redirect-to=/smart-dsr/admin`
 | Account / role | Control-panel access |
 | --- | --- |
 | Actual Frappe Administrator | All panel features; no Employee or Sales Person mapping required |
-| Smart DSR Administrator | Read DSR records, notes, eligible metadata, explicit evidence exceptions and same-day draft reopening |
-| Smart DSR Financial Administrator | Administrative read access plus permitted opening/cash corrections and financial workflows |
+| Smart DSR Administrator role | Panel access, duty/DSR editing, balance corrections and eligible deletion; works in any custom Role Profile |
+| Smart DSR Financial Administrator role | Same panel and financial controls; works in any custom Role Profile |
 | Ordinary salesperson / other User / Guest | Denied at both page and API levels |
+
+Either named role grants access when assigned directly or through a custom Role Profile such as `finance-admin`. Existing Administrator and Sales Manager Role Profile access is preserved. Users must be enabled and Smart DSR access must not be deactivated. The Desk page allowlist and boot search capability use the same authorization.
 
 Both custom roles were created **without assigning them to any ordinary User**. Administrator can explicitly assign them through standard User role management. Normal ERPNext Payment Entry create/submit/cancel permissions are still needed for accounting posting or cancellation; this panel does not grant Accounts Manager or bypass accounting workflows.
 
@@ -145,3 +147,109 @@ LD_LIBRARY_PATH=/tmp/smart-dsr-libs/extracted/usr/lib/x86_64-linux-gnu NODE_PATH
 After the inventory owner resolves the Box/Bag conflict, the ordinary complete migration command is `bench --site local migrate --skip-search-index`. The panel's required additive setup has already succeeded independently.
 
 Final-source smoke verification also passed the live-data dashboard/filter/report test and the explicit evidence-exception workflow after the last refinements (`/tmp/smart-dsr-admin-final-verification.log`, 2 tests). The final browser run passed again. No test or verification server replaced or stopped the user's existing development server.
+
+### Administrator duty controls (2026-11-30)
+
+All authorized control-panel administrators (including the Sales Manager Role
+Profile, Administrator account, Administrator role and Administrator Role Profile) can
+start duty, turn duty OFF, resume duty and edit duty records without mandatory
+GPS, meter photos, vehicle details, checklist confirmations or visit completion.
+The override is available in Duty Records and linked Smart DSR details. Missing
+information remains missing and each action records an administrator audit.
+Duty administration uses exactly the same permission check as entry to the control panel.
+
+Start New Duty accepts optional vehicle, fuel and starting-location details.
+The account defaults to the signed-in administrator. It carries the existing
+cash balance using the ledger; if no opening balance exists, the new duty uses
+zero and records that fact. Two active duties for one User remain disallowed.
+
+Duty OFF leaves unfinished visits, breaks and stays recorded for later editing;
+it does not invent completion times, photos, GPS or allowances. Optional supplied
+resolution details are still accepted by the service. Duty ON can resume
+historical, no-visit and finalized duties. A submitted parent DSR remains submitted;
+changing duty status does not submit or cancel ERP documents.
+
+Edit DSR exposes dates, times, vehicle/fuel, distance, GPS notes, document
+confirmations and meter readings, including on finalized duties. Supplied values
+are type-checked; missing evidence does not prevent saving. The linked DSR is
+refreshed when duty details are saved. Cash totals retain their ledger workflow;
+record identity and evidence hashes remain managed by the service.
+
+Administrator Delete Duty removes a draft duty together with linked visits,
+collections, expenses, travel, breaks, stays, GPS and DSR cash entries in one
+transaction. It reverses collection allocations in the manual overdue register
+and retains reversed receipt history. ERP Sales Orders are preserved and their
+optional visit backlink is cleared. Posted or draft Payment Entries must be
+cancelled first. Finalized duties and submitted DSRs remain protected.
+
+The administrator audit stores the original duty, draft DSR, linked record
+snapshots and preserved Sales Order references. Attachments move to that audit
+rather than being deleted. Standard external link checks remain active; a failure
+rolls back the operation. The old empty-draft-only admin deletion path has been removed. Salesperson accounts without panel access remain denied.
+
+Verification: `test_smart_dsr_admin_controls.py` and
+`test_smart_dsr_admin_override.py` cover role access, disabled users, deletion,
+no-evidence overrides, optional resolution input, historical/finalized reopening,
+expanded editing and starting duty without setup details.
+`ops/check_smart_dsr_admin_controls.cjs` exercises optional-data Start New Duty,
+Duty ON/OFF, Edit DSR and Delete Duty with confirmed Save against simulated APIs.
+
+
+Legacy DSR details (records with no Smart Duty link) now include **Delete DSR**.
+For submitted legacy reports, the confirmed action cancels the report using the
+standard Frappe cancellation workflow and then deletes it. The original submitted
+snapshot and attachments are retained in the administrator audit. Standard link
+checks remain active and any failure rolls back the request. Smart DSRs continue
+to use their linked duty deletion workflow. `test_smart_dsr_legacy_delete.py`
+covers permission denial, cancellation, Smart DSR separation and cancellation
+failure; the browser harness covers the submitted legacy Delete DSR button.
+
+
+Edit DSR now edits the existing detail cards in place. The dialog title and
+other details remain visible, with Save and Cancel in the action bar. Cancel
+restores the displayed values without a write. Save validates the inputs,
+confirms the changed values, calls the existing audited correction service and
+refreshes the same details view. Verified KM still has a zero minimum. Browser
+checks cover inline editing, Cancel, saved values and layouts at 1440/390/320px.
+
+
+Expanded inline editing includes duty status, opening/closing cash, fuel and meal
+reimbursements, sync/interrupt times and photo references. Opening cash corrections
+update the duty opening ledger; closing cash corrections post an Authorized
+Adjustment. Explicit Finalized status edits also submit a draft linked DSR.
+
+Legacy DSRs now have Edit DSR beside Delete DSR, including on submitted records.
+Business fields and child tables (leads, visits, customers, expenses, approvals,
+accompanying salespeople and receipts) are editable in their existing cards.
+Rows can be added, edited and removed. Submitted state is retained. Totals and
+balances are recalculated from the edited source rows. Record identity, routing
+links, evidence hashes and computed totals remain service-managed. Foreign row
+IDs and unknown fields are rejected. The audit stores before/after snapshots.
+
+
+Both Opening Balance and Closing Balance are editable inline on Smart Duty and
+legacy DSR records. Smart Duty corrections continue to update the opening ledger
+and post closing adjustments. Legacy closing corrections use the additive Custom
+Field `DSR.admin_closing_adjustment`, installed by
+`setup.setup_admin_closing_adjustment` and the normal Smart DSR setup entry point.
+The closing formula includes that adjustment, so later note/row edits retain the
+correction and opening/collection/expense changes still affect closing normally.
+The administrator audit retains original and corrected balances and adjustments.
+The schema addition does not rewrite existing report balances.
+
+
+Administrator date fields now use native date pickers, and timestamps use date/time
+pickers. Timestamp edits preserve timezone meaning when saved. Duty Vehicle Number
+is selected only from active vehicles allocated to the record's User. If no active
+vehicle is allocated, Add Vehicle accepts only the registration number and creates
+or allocates the vehicle to that User; vehicles assigned to other Users cannot be
+claimed. Addition and allocation have their own audit entry. The selected number is
+saved with the duty using the existing inline Save workflow.
+
+The admin vehicle list, forms and detail cards omit fuel type/rate, PUC, FASTag,
+insurance/RC document fields and confirmations. Existing technical metadata is
+preserved. New administrator-created vehicles use blank fuel and no invented
+compliance confirmations. Normal salesperson vehicle checks remain unchanged.
+The DSR Vehicle fuel field is optional at schema/model level for this minimal admin
+workflow. `test_smart_dsr_admin_vehicle_picker.py` covers allocation, minimum-data
+creation, selection validation, metadata preservation and live legacy date metadata.

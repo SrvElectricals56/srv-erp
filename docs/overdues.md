@@ -1,6 +1,8 @@
 # Manual overdue register
 
-Open `/app/overdues` in Desk. Accounts Users, Accounts Managers and Administrator can use the register. Dealer and Company permissions still apply.
+Open `/app/overdues` in Desk. Select the **Overdues** role directly on a User or in any custom Role Profile (for example `finance-admin`) to grant viewing access to the register and receipt history. Save the profile/User, then sign out and back in. **Overdues** is also available in Desk command search for permitted users.
+
+Accounts Users, Accounts Managers and Administrator retain their existing editing access. The dedicated Overdues role is read-only: it does not grant create, write, delete, export, or accounting transaction permissions. Add Overdue and Add Received Amount are hidden when those permissions are absent. Dealer and Company user-permission restrictions still apply.
 
 Select **Add Overdue**, choose a dealer, and enter the record date, due date, amount due and any amount already received. A bill reference, salesperson and remarks are optional. For later payments, use **Add Received Amount**. Enter the dealer, amount, received date, payment reference and remarks. The payment is applied to the oldest unpaid entries first. The page then shows the selected dealer’s updated balance. **Receipt History** opens the saved receipt records and allocation details. Retries reuse the same request key to prevent a second deduction. The remaining balance is the amount due minus the amount received. Fully paid entries remain visible. Use **Cancelled** for an incorrect record to exclude it from totals while keeping its change history.
 
@@ -18,3 +20,11 @@ node apps/srv_erp/ops/check_overdues.cjs
 ```
 
 The browser check requires Playwright and Chromium. The `srv_erp.tests.test_overdues.live_smoke` bench test exercises creation, retry, updates and cancellation in a transaction that is rolled back.
+
+
+The role is installed by `srv_erp.overdues_permissions.setup`, called during app
+installation and migration. It adds read permission to Dealer Overdue and Dealer
+Overdue Receipt and adds the role to the Overdues Page allowlist. No existing User
+or Role Profile is assigned the role automatically. Existing accounting roles and
+custom permissions are retained. The role-access tests use rollback-only users and
+profiles and verify both viewing access and denied accounting/write operations.

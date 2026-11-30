@@ -14,6 +14,7 @@ from . import api
 from .admin_permissions import (
 	ADMIN_ROLE,
 	FINANCE_ROLE,
+	can_override_duty,
 	is_admin,
 	require_admin,
 	require_administrator,
@@ -245,7 +246,10 @@ def audit(action, record, before, after, why, request_key, transaction=None, out
 	data = dict(
 		doctype="DSR Admin Audit",
 		actor=frappe.session.user,
-		affected_user=record.get("account") or record.get("affected_user") or record.get("user_id"),
+		affected_user=record.get("account")
+		or record.get("affected_user")
+		or record.get("user_id")
+		or record.get("owner"),
 		employee=record.get("employee") or (record.name if record.doctype == "Employee" else None),
 		record_type=record.doctype,
 		record_id=record.name,
@@ -304,7 +308,14 @@ def visible_accounts(account=None):
 	where = {"role_profile_name": ["in", VISIBLE_ROLE_PROFILES], "name": ["!=", "Guest"]}
 	if account:
 		where["name"] = account
-	return frappe.get_all("User", filters=where, pluck="name", limit_page_length=0)
+	users = frappe.get_all("User", filters=where, pluck="name", limit_page_length=0)
+	if (
+		can_override_duty()
+		and (not account or account == frappe.session.user)
+		and frappe.session.user not in users
+	):
+		users.append(frappe.session.user)
+	return users
 
 
 def require_visible_account(account):
@@ -537,6 +548,7 @@ def bootstrap():
 		"can_edit_user_profiles": bool(frappe.has_permission("User", "write")),
 		"can_create_users": bool(frappe.has_permission("User", "create")),
 		"can_finance": is_admin(),
+		"can_override_duty": can_override_duty(),
 		"users": frappe.get_all(
 			"User",
 			filters={"name": ["!=", "Guest"], "role_profile_name": ["in", VISIBLE_ROLE_PROFILES]},
@@ -906,6 +918,18 @@ def details(dataset, name):
 		frappe.throw("This record is outside the Smart DSR control panel scope.", frappe.PermissionError)
 	row = frappe.get_doc(dt, name)
 	result = {"record": row.as_dict()}
+	if dataset == "dsrs" and not row.get("smart_dsr") and not row.get("smart_duty"):
+		from .admin_edit import schema
+
+		result["editable_fields"] = schema(row.meta)
+	if dataset == "duties" and can_override_duty():
+		from .admin_override import fields
+
+		result["editable_fields"] = fields(row)
+		from .admin_vehicle import options
+
+		result["allocated_vehicles"] = options(row.account)
+		result["vehicle_account"] = row.account
 	if dataset == "ledger":
 		ledger_dealer_details([result["record"]])
 	if dataset == "vehicles":
@@ -1084,9 +1108,10 @@ def manage_vehicle(values, reason_text=None, request_key=None, name=None):
 	if old_audit:
 		return response_audit(old_audit)
 	values = frappe.parse_json(values) if isinstance(values, str) else values
-	data = api.vehicle_values(values)
-	if not name:
-		api.require_vehicle_documents(data)
+	try:
+		data = {"registration_number": api.indian_vehicle_number(values.get("registration_number"))}
+	except ValueError as error:
+		frappe.throw(str(error))
 	allocation = str(values.get("allocated_to") or "").strip()
 	if not allocation:
 		frappe.throw("Select the salesperson who will use this vehicle.")
@@ -1109,6 +1134,7 @@ def manage_vehicle(values, reason_text=None, request_key=None, name=None):
 		if frappe.db.exists("DSR Vehicle", {"registration_number": data["registration_number"]}):
 			frappe.throw("This vehicle registration number already exists.")
 		before = None
+		data["fuel_type"] = ""
 		doc = api.insert(
 			"DSR Vehicle",
 			**data,
@@ -1245,6 +1271,10 @@ def correct_metadata(dataset, name, changes, reason_text, request_key):
 		"collections": {"remarks", "transaction_reference", "allocations"},
 		"expenses": {"remarks"},
 	}[dataset]
+	if dataset == "duties" and can_override_duty():
+		from .admin_override import edit
+
+		return edit(row, changes, why, request_key)
 	if not changes or not set(changes).issubset(allowed):
 		frappe.throw(
 			"Only eligible metadata can be corrected. Use an audited reversal for amount/payment corrections."
@@ -1577,6 +1607,10 @@ def change_duty_status(duty, status, request_key, reason_text=None, resolutions=
 	if status == doc.status:
 		frappe.throw("Select a different duty status before saving.")
 	resolution_values = args(resolutions)
+	if can_override_duty() and status in ("Active", "Closed"):
+		from .admin_override import transition
+
+		return transition(doc, status, request_key, reason_text or why, resolution_values)
 	if status == "Active":
 		return dsr_action(duty, "reopen", why, request_key)
 	if status == "Finalized":
@@ -2043,4 +2077,174 @@ def duty_route(duty):
 			"estimated_km": doc.get("estimated_km"),
 			"last_sync": doc.last_sync,
 		}
+	)
+
+
+@frappe.whitelist(methods=["POST"])
+def delete_duty(duty, reason_text, request_key):
+	"""Delete a draft and, for Administrator, its linked DSR activity atomically."""
+	require_admin()
+	why = reason(reason_text)
+	old = prior(request_key)
+	if old:
+		return response_audit(old)
+	doc = locked_record("DSR Duty Session", duty)
+	if doc.status == "Finalized":
+		frappe.throw("Finalized duties cannot be deleted.")
+	report = frappe.get_doc("DSR", doc.dsr) if doc.dsr else None
+	if report and report.docstatus != 0:
+		frappe.throw("Only a draft DSR can be deleted.")
+	from .admin_delete import delete
+
+	return delete(doc, report, why, request_key)
+
+
+@frappe.whitelist(methods=["POST"])
+def start_duty(
+	account=None, vehicle_number=None, fuel_type=None, start_location=None, request_key=None, reason_text=None
+):
+	"""Administrator can start duty with only the account identity."""
+	from .admin_permissions import is_enabled_user, require_duty_override
+
+	require_duty_override()
+	old = prior(request_key)
+	if old:
+		return response_audit(old)
+	account = account or frappe.session.user
+	if not is_enabled_user(account):
+		frappe.throw("Select an enabled User account.")
+	if account != frappe.session.user:
+		require_visible_account(account)
+	frappe.db.sql("select name from `tabUser` where name=%s for update", account)
+	old = prior(request_key)
+	if old:
+		return response_audit(old)
+	if frappe.db.exists("DSR Duty Session", {"account": account, "status": "Active"}):
+		frappe.throw("This User already has an active duty.")
+	from .admin_vehicle import validate_selection
+
+	validate_selection(account, vehicle_number)
+	if fuel_type and fuel_type not in ("CNG", "Diesel", "Petrol"):
+		frappe.throw("Select a valid fuel type.")
+	if start_location and start_location not in ("Home", "Current Location", "Night Stay"):
+		frappe.throw("Select a valid starting location.")
+	from .cash_allocations import initial_opening, latest_duty, next_opening
+
+	previous = latest_duty(account, lock=True)
+	initial = initial_opening(account, lock=True)
+	if previous:
+		previous.closing_balance = api.cash_balance(previous)
+	opening = next_opening(account, previous, initial or 0)
+	note = "Duty started by Administrator without mandatory GPS, checklist or meter evidence."
+	if not previous and initial is None:
+		note += " No opening cash was configured; this duty starts at zero."
+	doc = api.insert(
+		"DSR Duty Session",
+		account=account,
+		work_date=getdate(),
+		daily_key="admin:" + frappe.generate_hash(length=24),
+		status="Active",
+		started_at=now_datetime(),
+		vehicle_number=vehicle_number or "",
+		fuel_type=fuel_type or "",
+		start_location=start_location or "",
+		opening_balance=opening or 0,
+		closing_balance=opening or 0,
+		gps_status="Interrupted",
+		gps_interrupted_at=now_datetime(),
+		gps_exception=note,
+		odometer_required=0,
+	)
+	api.ledger(doc, "Opening", opening or 0, doc.doctype, doc.name, "opening:" + doc.name)
+	report = frappe.get_doc(
+		dict(
+			doctype="DSR",
+			date=doc.work_date,
+			smart_dsr=1,
+			smart_duty=doc.name,
+			opening_balance=opening or 0,
+			fuel_added=0,
+		)
+	)
+	report.flags.smart_dsr_write = True
+	report.insert(ignore_permissions=True, ignore_mandatory=True, set_name="SMART-DSR-" + doc.name)
+	doc.dsr = report.name
+	api.save(doc)
+	api.event(doc, "Duty ON", note)
+	return response_audit(
+		audit("Administrator started duty", doc, {}, doc.as_dict(), reason_text or note, request_key)
+	)
+
+
+@frappe.whitelist(methods=["POST"])
+def delete_dsr(name, reason_text, request_key):
+	"""Cancel when necessary and delete a legacy DSR, retaining its audit snapshot."""
+	require_admin()
+	why = reason(reason_text)
+	old = prior(request_key)
+	if old:
+		return response_audit(old)
+	doc = locked_record("DSR", name)
+	if doc.get("smart_dsr") or doc.get("smart_duty"):
+		frappe.throw("Use Delete Duty on the linked Smart Duty to delete this report.")
+	snapshot = doc.as_dict()
+	# Standard cancellation/link checks remain enabled and roll back the POST on failure.
+	if doc.docstatus == 1:
+		doc.flags.ignore_permissions = True
+		doc.cancel()
+	result = audit("Delete legacy DSR", doc, snapshot, {"deleted": True}, why, request_key)
+	for file_name in frappe.get_all(
+		"File",
+		filters={"attached_to_doctype": "DSR", "attached_to_name": doc.name},
+		pluck="name",
+		limit_page_length=0,
+	):
+		frappe.db.set_value(
+			"File",
+			file_name,
+			{
+				"attached_to_doctype": "DSR Admin Audit",
+				"attached_to_name": result.name,
+				"attached_to_field": None,
+			},
+		)
+	doc.delete(ignore_permissions=True)
+	return response_audit(result)
+
+
+@frappe.whitelist(methods=["POST"])
+def edit_dsr(name, changes, reason_text, request_key):
+	require_admin()
+	why = reason(reason_text)
+	old = prior(request_key)
+	if old:
+		return response_audit(old)
+	doc = locked_record("DSR", name)
+	if doc.get("smart_dsr") or doc.get("smart_duty"):
+		frappe.throw("Edit the linked Smart Duty to update this DSR.")
+	from .admin_edit import edit
+
+	return edit(doc, args(changes), why, request_key)
+
+
+@frappe.whitelist()
+def allocated_vehicles(account=None):
+	require_admin()
+	account = account or frappe.session.user
+	require_visible_account(account)
+	from .admin_vehicle import options
+
+	return options(account)
+
+
+@frappe.whitelist(methods=["POST"])
+def add_allocated_vehicle(account, registration_number, request_key, reason_text=None):
+	require_admin()
+	from .admin_vehicle import add
+
+	return add(
+		account,
+		registration_number,
+		reason_text or "Administrator added a vehicle allocated to the selected salesperson.",
+		request_key,
 	)

@@ -71,7 +71,9 @@ const assert = require("node:assert/strict");
       result = {
         ...record,
         duty: "test-duty",
-        points: empty ? [] : points,
+        points: empty
+          ? []
+          : [...points, { latitude: 0, longitude: 0, accuracy: 0 }],
         segments: empty
           ? []
           : [
@@ -105,6 +107,13 @@ const assert = require("node:assert/strict");
           ? []
           : [
               {
+                customer: "No recorded location",
+                latitude: 0,
+                longitude: 0,
+                accuracy: 0,
+              },
+              { customer: "Missing location", latitude: null, longitude: null },
+              {
                 customer: 'Dealer <img src=x onerror="window.hacked=1">',
                 latitude: 28.005,
                 longitude: 77.005,
@@ -121,31 +130,31 @@ const assert = require("node:assert/strict");
       contentType: "image/png",
       body: Buffer.from(
         "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aX1sAAAAASUVORK5CYII=",
-        "base64"
+        "base64",
       ),
-    })
+    }),
   );
-  const observe = `window.routeLines=[];const orig=L.polyline;L.polyline=(coords,options)=>{window.routeLines.push({coords,options});return orig(coords,options)};`;
+  const observe = `window.routeMaps=[];const origMap=L.map;L.map=(...args)=>{const map=origMap(...args);window.routeMaps.push(map);return map};window.routeLines=[];const orig=L.polyline;L.polyline=(coords,options)=>{window.routeLines.push({coords,options});return orig(coords,options)};`;
   await page.route("**/route-admin", (r) =>
     r.fulfill({
       contentType: "text/html",
       body: `<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${fs.readFileSync(
         leaflet + "leaflet.css",
-        "utf8"
+        "utf8",
       )}${fs.readFileSync(
         root + "admin.css",
-        "utf8"
+        "utf8",
       )}</style></head><body><div id="dsr-admin"></div><script>window.dsr_admin_csrf='test'</script><script>${fs.readFileSync(
         leaflet + "leaflet.js",
-        "utf8"
+        "utf8",
       )}</script><script>${observe}</script><script>${fs.readFileSync(
         root + "route-map.js",
-        "utf8"
+        "utf8",
       )}</script><script>${fs.readFileSync(
         root + "admin.js",
-        "utf8"
+        "utf8",
       )}</script></body></html>`,
-    })
+    }),
   );
   for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: 1000 });
@@ -156,21 +165,38 @@ const assert = require("node:assert/strict");
       .click();
     await page.getByText(/4 GPS points/).waitFor();
     assert.equal(await page.locator(".leaflet-container").count(), 1);
+    assert.match(
+      await page.locator("[data-route-status]").innerText(),
+      /2 dealer stop\(s\) without a usable location/,
+    );
+    assert.match(
+      await page.locator("[data-route-status]").innerText(),
+      /1 GPS point\(s\) without a usable location/,
+    );
+    const fittedBounds = await page.evaluate(() => ({
+      south: window.routeMaps[0].getBounds().getSouth(),
+      west: window.routeMaps[0].getBounds().getWest(),
+    }));
+    assert(
+      fittedBounds.south > 20 && fittedBounds.west > 60,
+      "Missing (0, 0) locations must not expand the map to Africa",
+    );
+
     assert.equal(await page.evaluate(() => window.routeLines.length), 2);
     assert.equal(
       await page.evaluate(() => window.routeLines[0].options.color),
-      "#2563eb"
+      "#2563eb",
     );
     assert.equal(
       await page.evaluate(() => window.routeLines[1].options.dashArray),
-      "7 7"
+      "7 7",
     );
     assert.equal(await page.evaluate(() => window.hacked), undefined);
     assert.equal(
       await page.evaluate(
-        () => document.documentElement.scrollWidth <= innerWidth
+        () => document.documentElement.scrollWidth <= innerWidth,
       ),
-      true
+      true,
     );
     await page
       .getByRole("button", { name: "Show Full Route", exact: true })
@@ -180,7 +206,7 @@ const assert = require("node:assert/strict");
       .getByRole("button", { name: "Refresh Route", exact: true })
       .click();
     await page.waitForFunction(
-      () => !document.querySelector("[data-route-refresh]").disabled
+      () => !document.querySelector("[data-route-refresh]").disabled,
     );
     assert(requests > before);
     await page.screenshot({
@@ -188,7 +214,7 @@ const assert = require("node:assert/strict");
     });
     await page.getByRole("button", { name: "Close", exact: true }).click();
     await page.waitForFunction(
-      () => document.querySelectorAll(".leaflet-map-pane").length === 0
+      () => document.querySelectorAll(".leaflet-map-pane").length === 0,
     );
   }
   empty = true;
@@ -198,7 +224,7 @@ const assert = require("node:assert/strict");
   assert.deepEqual(errors, []);
   await browser.close();
   console.log(
-    "Admin route map: desktop/mobile, verified/approximate paths, gap handling, refresh, safe popups, cleanup and empty state passed"
+    "Admin route map: desktop/mobile, verified/approximate paths, gap handling, refresh, safe popups, cleanup and empty state passed",
   );
 })().catch((e) => {
   console.error(e);
