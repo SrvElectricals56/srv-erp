@@ -35,7 +35,6 @@ app_include_css = [
 	"/assets/srv_erp/css/salesperson_home.css?v=20261121-14",
 ]
 app_include_js = [
-	"/assets/srv_erp/js/dialog_keyboard_core.js?v=20261128-column-settings-1",
 	"erp_shortcuts.bundle.js",
 	"/assets/srv_erp/js/home_collections.js?v=20261121-4",
 	"/assets/srv_erp/js/salesperson_home.js?v=20261123-1",
@@ -326,14 +325,6 @@ doc_events = {
 		"validate": "srv_erp.package_barcode.service.validate_stock_transaction",
 	},
 }
-
-# Keep GSTIN validation alongside any other Customer validators.
-_customer_validate = doc_events["Customer"].get("validate", [])
-if isinstance(_customer_validate, str):
-	_customer_validate = [_customer_validate]
-if "srv_erp.customer.customer.validate_unique_gstin" not in _customer_validate:
-	_customer_validate.append("srv_erp.customer.customer.validate_unique_gstin")
-doc_events["Customer"]["validate"] = _customer_validate
 
 # Scheduled Tasks
 # ---------------
