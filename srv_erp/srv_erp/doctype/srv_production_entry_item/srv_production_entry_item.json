@@ -11,8 +11,8 @@
    "fieldtype": "Link",
    "label": "Assignment",
    "options": "SRV Production Assignment",
-   "reqd": 1,
-   "description": "Source dated plan. Filled automatically when creating from a schedule."
+   "reqd": 0,
+   "description": "Optional for direct production. Filled automatically when creating from a schedule."
   },
   {
    "fieldname": "template",
