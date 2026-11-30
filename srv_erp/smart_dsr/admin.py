@@ -1108,10 +1108,9 @@ def manage_vehicle(values, reason_text=None, request_key=None, name=None):
 	if old_audit:
 		return response_audit(old_audit)
 	values = frappe.parse_json(values) if isinstance(values, str) else values
-	try:
-		data = {"registration_number": api.indian_vehicle_number(values.get("registration_number"))}
-	except ValueError as error:
-		frappe.throw(str(error))
+	data = api.vehicle_values(values)
+	if not name:
+		api.require_vehicle_documents(data)
 	allocation = str(values.get("allocated_to") or "").strip()
 	if not allocation:
 		frappe.throw("Select the salesperson who will use this vehicle.")
@@ -1134,7 +1133,6 @@ def manage_vehicle(values, reason_text=None, request_key=None, name=None):
 		if frappe.db.exists("DSR Vehicle", {"registration_number": data["registration_number"]}):
 			frappe.throw("This vehicle registration number already exists.")
 		before = None
-		data["fuel_type"] = ""
 		doc = api.insert(
 			"DSR Vehicle",
 			**data,
@@ -2238,7 +2236,7 @@ def allocated_vehicles(account=None):
 
 
 @frappe.whitelist(methods=["POST"])
-def add_allocated_vehicle(account, registration_number, request_key, reason_text=None):
+def add_allocated_vehicle(account, registration_number, request_key, reason_text=None, values=None):
 	require_admin()
 	from .admin_vehicle import add
 
@@ -2247,4 +2245,5 @@ def add_allocated_vehicle(account, registration_number, request_key, reason_text
 		registration_number,
 		reason_text or "Administrator added a vehicle allocated to the selected salesperson.",
 		request_key,
+		values=args(values) if values is not None else None,
 	)

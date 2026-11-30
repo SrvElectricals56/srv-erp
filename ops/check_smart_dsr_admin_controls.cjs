@@ -82,7 +82,7 @@ const { chromium } = require("playwright"),
         message = {
           user: "Administrator",
           today: "2026-11-20",
-          users: [],
+          users: [{ name: user, full_name: "Test Salesperson" }],
           can_finance: true,
           can_override_duty: true,
           can_manage_users: true,
@@ -202,6 +202,7 @@ const { chromium } = require("playwright"),
           "start_duty",
           "delete_dsr",
           "edit_dsr",
+          "manage_vehicle",
         ].includes(method)
       ) {
         mutations.push({ method, body });
@@ -350,8 +351,8 @@ const { chromium } = require("playwright"),
       "datetime-local",
     );
     assert.equal(
-      await page.getByLabel("Fuel Type", { exact: true }).count(),
-      0,
+      await page.getByLabel("Fuel Type", { exact: true }).isVisible(),
+      false,
     );
     assert.equal(await page.getByLabel("PUC", { exact: true }).count(), 0);
     await page.getByLabel("Work Date", { exact: true }).fill("2026-11-29");
@@ -407,6 +408,14 @@ const { chromium } = require("playwright"),
     await page
       .getByLabel("New Vehicle Number", { exact: true })
       .fill("PB31AB9876");
+    await page.getByLabel("Fuel Type", { exact: true }).selectOption("Diesel");
+    for (const label of [
+      "Insurance Available",
+      "PUC Available",
+      "RC Available",
+      "FASTag Available",
+    ])
+      await page.getByLabel(label, { exact: true }).check();
     await page
       .getByRole("button", { name: "Add & Allocate", exact: true })
       .click();
@@ -496,6 +505,129 @@ const { chromium } = require("playwright"),
       () => !document.querySelector("#admin-dialog[open]"),
     );
     assert(calls.includes("delete_dsr"));
+    await page.locator('nav a[href="#vehicles"]').click();
+    await page
+      .getByRole("heading", { name: "Vehicles", exact: true, level: 1 })
+      .waitFor();
+    assert.equal(
+      await page.getByLabel("Fuel Type", { exact: true }).count(),
+      0,
+    );
+    await page
+      .getByRole("button", { name: "Add Vehicle", exact: true })
+      .click();
+    await page
+      .locator("#admin-dialog")
+      .getByLabel("Allocated Salesperson", { exact: true })
+      .selectOption(user);
+    assert.equal(
+      await page
+        .locator("#admin-dialog")
+        .getByLabel("Allocated Salesperson", { exact: true })
+        .inputValue(),
+      user,
+      "Allocated user after selection",
+    );
+    await page.getByLabel("Vehicle Number", { exact: true }).fill("PB31AB7654");
+    await page.getByLabel("Fuel Type", { exact: true }).selectOption("CNG");
+    for (const label of [
+      "Insurance Available",
+      "PUC Available",
+      "RC Available",
+      "FASTag Available",
+    ])
+      await page.getByLabel(label, { exact: true }).check();
+
+    assert.equal(
+      await page
+        .locator("#admin-dialog")
+        .getByLabel("Allocated Salesperson", { exact: true })
+        .inputValue(),
+      user,
+      "Allocated user after checking documents",
+    );
+    for (const name of ["insurance_expiry", "puc_expiry", "rc_expiry"])
+      assert.equal(await page.locator(`[name="${name}"]`).count(), 1);
+    for (const width of [1440, 768, 390, 320]) {
+      assert.equal(
+        await page
+          .locator("#admin-dialog")
+          .getByLabel("Allocated Salesperson", { exact: true })
+          .inputValue(),
+        user,
+        `Before resize ${width}`,
+      );
+      await page.setViewportSize({ width, height: 900 });
+      assert.equal(
+        await page
+          .locator("#admin-dialog")
+          .getByLabel("Allocated Salesperson", { exact: true })
+          .inputValue(),
+        user,
+        `After resize ${width}`,
+      );
+      const layout = await page.locator("#admin-dialog").evaluate((dialog) => {
+        const box = dialog.getBoundingClientRect(),
+          form = dialog.querySelector("form").getBoundingClientRect();
+        const style = getComputedStyle(dialog);
+        const available =
+          dialog.clientWidth -
+          parseFloat(style.paddingLeft) -
+          parseFloat(style.paddingRight);
+        return {
+          width: box.width,
+          left: box.left,
+          right: box.right,
+          formWidth: form.width,
+          available,
+        };
+      });
+      assert(
+        layout.width <= 761 && layout.left >= 0 && layout.right <= width,
+        `Compact vehicle dialog at ${width}px`,
+      );
+      assert(
+        Math.abs(layout.formWidth - layout.available) <= 1,
+        `Vehicle form fills the dialog at ${width}px`,
+      );
+      await page.screenshot({
+        path: `/tmp/smart-dsr-add-vehicle-${width}.png`,
+      });
+    }
+    await page
+      .getByRole("button", { name: "Save Vehicle", exact: true })
+      .click();
+    const validity = await page
+      .locator("#admin-dialog form")
+      .evaluate((form) =>
+        [...form.elements]
+          .filter((el) => el.willValidate && !el.validity.valid)
+          .map((el) => ({
+            name: el.name,
+            value: el.value,
+            message: el.validationMessage,
+          })),
+      );
+    assert.deepEqual(validity, [], JSON.stringify({ validity, errors }));
+    assert.deepEqual(errors, []);
+
+    await page
+      .getByRole("button", { name: "Confirm Save", exact: true })
+      .click();
+    await page.waitForFunction(
+      () => !document.querySelector("#admin-dialog[open]"),
+    );
+    const vehicleSave = mutations.findLast(
+      (item) => item.method === "manage_vehicle",
+    );
+    assert.equal(vehicleSave.body.values.fuel_type, "CNG");
+    assert.equal(vehicleSave.body.values.fastag_available, "1");
+    await page.locator('nav a[href="#duties"]').click();
+    await open();
+    assert.equal(
+      await page.locator("#admin-dialog.vehicle-form-dialog").count(),
+      0,
+    );
     assert.deepEqual(errors, []);
     console.log(
       "PASS: Optional-data Start New Duty, finalized Duty ON, Duty OFF, Edit DSR Delete Duty and submitted legacy Delete DSR submit through confirmed Save. Mocked APIs.",

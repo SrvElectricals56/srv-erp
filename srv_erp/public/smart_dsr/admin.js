@@ -1176,8 +1176,6 @@
 				"Dinner",
 				"Night Stay",
 			]);
-		if (kind === "vehicles")
-			html += choice("Fuel Type", "fuel_type", ["Petrol", "Diesel", "CNG"]);
 		if (kind === "audit")
 			html += input(
 				"Record Type",
@@ -1274,6 +1272,7 @@
 		const d = root.querySelector("#admin-dialog");
 		d.routeCleanup?.();
 		delete d.dataset.editing;
+		d.classList.remove("vehicle-form-dialog");
 		d.innerHTML = `<div class="section-title"><h2>${esc(
 			title,
 		)}</h2><button type="button" data-close aria-label="Close">×</button></div><div id="dialog-error" role="alert" hidden></div>${body}`;
@@ -1537,6 +1536,7 @@
 				standardSave ? "Save" : "Save Vehicle"
 			}</button></form>`,
 		);
+		d.classList.toggle("vehicle-form-dialog", method === "manage_vehicle");
 		const allocations = d.querySelector("#admin-allocations");
 		if (allocations) {
 			d.querySelector("[data-add-allocation]").onclick = () =>
@@ -1551,6 +1551,12 @@
 		form.onsubmit = async (e) => {
 			e.preventDefault();
 			if (d.dataset.saving) return;
+			const pendingVehicle = form.querySelector("[data-new-vehicle]:not([hidden])");
+			if (pendingVehicle) {
+				pendingVehicle.querySelector('[role="status"]').textContent =
+					"Add & Allocate the vehicle, or cancel adding it, before saving.";
+				return;
+			}
 			d.dataset.saving = "1";
 			const submit = e.target.querySelector("button.primary");
 			submit.disabled = true;
@@ -1740,6 +1746,37 @@
 		amount.oninput = update;
 		await loadBalance();
 	}
+	function vehicleDocumentFields(r = {}, required = false) {
+		return (
+			select(
+				"Fuel Type",
+				"fuel_type",
+				["Petrol", "Diesel", "CNG"],
+				r.fuel_type || "Petrol",
+			) +
+			'<fieldset class="vehicle-documents"><legend>Vehicle Documents</legend>' +
+			[
+				["insurance", "Insurance"],
+				["puc", "PUC"],
+				["rc", "RC"],
+				["fastag", "FASTag"],
+			]
+				.map(
+					([key, label]) =>
+						`<input type="hidden" name="${key}_available" value="0"><label class="dsr-checkbox-option"><input type="checkbox" name="${key}_available" value="1" ${required ? "required" : ""} ${Number(r[key + "_available"]) ? "checked" : ""}><span>${label} Available</span></label>`,
+				)
+				.join("") +
+			"</fieldset>" +
+			input(
+				"Insurance Expiry (optional)",
+				"insurance_expiry",
+				r.insurance_expiry || "",
+				'type="date"',
+			) +
+			input("PUC Expiry (optional)", "puc_expiry", r.puc_expiry || "", 'type="date"') +
+			input("RC Expiry (optional)", "rc_expiry", r.rc_expiry || "", 'type="date"')
+		);
+	}
 	function vehicleFields(r = {}) {
 		const users = [...s.profile.users];
 		if (r.allocated_to && !users.some((user) => user.name === r.allocated_to))
@@ -1748,7 +1785,7 @@
 				full_name: r.allocated_to_name || r.allocated_to,
 			});
 		return (
-			`<label>Allocated Salesperson<select name="allocated_to" required><option value="">Select salesperson</option>${users
+			`<label>Allocated Salesperson<select name="allocated_to" aria-label="Allocated Salesperson" required><option value="">Select salesperson</option>${users
 				.map(
 					(user) =>
 						`<option value="${esc(user.name)}" ${
@@ -1762,6 +1799,7 @@
 				r.registration_number || "",
 				"required",
 			) +
+			vehicleDocumentFields(r, !r.name) +
 			select("Status", "status", ["Active", "Inactive"], r.status || "Active")
 		);
 	}
@@ -1988,6 +2026,17 @@
 		const add = box.querySelector("[data-add-allocated]");
 		const create = box.querySelector("[data-new-vehicle]");
 		const number = create.querySelector("input");
+		number.name = "registration_number";
+		const details = document.createElement("div");
+		details.className = "vehicle-add-details";
+		details.innerHTML = vehicleDocumentFields({}, true);
+		number.closest("label").after(details);
+		bindDateInputs(details);
+		const enableCreate = (enabled) =>
+			create
+				.querySelectorAll("input, select")
+				.forEach((field) => (field.disabled = !enabled));
+		enableCreate(false);
 		const confirm = create.querySelector("[data-confirm-vehicle]");
 		const requestKey = crypto.randomUUID();
 		function populate(rows, value = "") {
@@ -2008,11 +2057,13 @@
 		populate(vehicles, current);
 		add.onclick = () => {
 			create.hidden = false;
+			enableCreate(true);
 			add.hidden = true;
 			number.focus();
 		};
 		create.querySelector("[data-cancel-vehicle]").onclick = () => {
 			create.hidden = true;
+			enableCreate(false);
 			add.hidden = false;
 		};
 		confirm.onclick = async () => {
@@ -2020,17 +2071,30 @@
 				number.focus();
 				return;
 			}
+			if (
+				![...create.querySelectorAll("input, select")].every((field) =>
+					field.reportValidity(),
+				)
+			)
+				return;
 			confirm.disabled = true;
+			const values = {};
+			create.querySelectorAll("input[name], select[name]").forEach((field) => {
+				if (!field.disabled && (field.type !== "checkbox" || field.checked))
+					values[field.name] = field.value;
+			});
 			const status = create.querySelector('[role="status"]');
 			try {
 				await api("add_allocated_vehicle", {
 					account,
 					registration_number: number.value.trim(),
+					values: JSON.stringify(values),
 					request_key: requestKey,
 				});
 				const rows = await api("allocated_vehicles", { account });
 				populate(rows, rows[0]?.registration_number || "");
 				create.hidden = true;
+				enableCreate(false);
 				note.textContent = "Vehicle added and allocated. Save the duty to use it.";
 			} catch (error) {
 				status.textContent = error.message;

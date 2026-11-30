@@ -55,7 +55,7 @@ def validate_selection(account, registration):
 		frappe.throw("Select a vehicle number allocated to this salesperson.", frappe.PermissionError)
 
 
-def add(account, registration_number, why, request_key):
+def add(account, registration_number, why, request_key, values=None):
 	from . import admin
 
 	require_admin()
@@ -75,6 +75,9 @@ def add(account, registration_number, why, request_key):
 		registration = api.indian_vehicle_number(registration_number)
 	except ValueError as error:
 		frappe.throw(str(error))
+	data = api.vehicle_values({**values, "registration_number": registration}) if values is not None else None
+	if data:
+		api.require_vehicle_documents(data)
 	existing = frappe.db.get_value("DSR Vehicle", {"registration_number": registration}, "name")
 	if existing:
 		doc = frappe.get_doc("DSR Vehicle", existing, for_update=True)
@@ -86,16 +89,17 @@ def add(account, registration_number, why, request_key):
 		):
 			frappe.throw("This vehicle is in use on another salesperson's active duty.")
 		before = doc.as_dict()
+		if data:
+			doc.update(data)
 		doc.allocated_to, doc.status = account, "Active"
 		api.save(doc)
 	else:
 		before = {}
 		doc = api.insert(
 			"DSR Vehicle",
-			registration_number=registration,
+			**(data or {"registration_number": registration, "fuel_type": ""}),
 			allocated_to=account,
 			status="Active",
-			fuel_type="",
 			added_by=frappe.session.user,
 			created_date=frappe.utils.now_datetime(),
 		)

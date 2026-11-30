@@ -238,18 +238,18 @@ The administrator audit retains original and corrected balances and adjustments.
 The schema addition does not rewrite existing report balances.
 
 
-Administrator date fields now use native date pickers, and timestamps use date/time
-pickers. Timestamp edits preserve timezone meaning when saved. Duty Vehicle Number
-is selected only from active vehicles allocated to the record's User. If no active
-vehicle is allocated, Add Vehicle accepts only the registration number and creates
-or allocates the vehicle to that User; vehicles assigned to other Users cannot be
-claimed. Addition and allocation have their own audit entry. The selected number is
-saved with the duty using the existing inline Save workflow.
+Administrator date fields use native date pickers, and timestamps use date/time
+pickers. Duty Vehicle Number is selected from active vehicles allocated to the
+record's User. If none is allocated, Add Vehicle creates or allocates one to that
+User; vehicles belonging to other Users cannot be claimed.
 
-The admin vehicle list, forms and detail cards omit fuel type/rate, PUC, FASTag,
-insurance/RC document fields and confirmations. Existing technical metadata is
-preserved. New administrator-created vehicles use blank fuel and no invented
-compliance confirmations. Normal salesperson vehicle checks remain unchanged.
-The DSR Vehicle fuel field is optional at schema/model level for this minimal admin
-workflow. `test_smart_dsr_admin_vehicle_picker.py` covers allocation, minimum-data
-creation, selection validation, metadata preservation and live legacy date metadata.
+Add/Edit Vehicle and inline Add Vehicle expose the full vehicle options: fuel
+type, Insurance/PUC/RC/FASTag availability, Insurance/PUC/RC expiry dates, allocation
+and status (status is active for inline allocation). New full-form vehicle entries
+require the document confirmations, matching the original form. Editing an existing
+vehicle restores its saved values and allows availability flags to be updated.
+The forms share one field renderer and use two columns on desktop, one on phones.
+Existing vehicle data and allocation checks are preserved. All writes are audited.
+Number-only API compatibility remains for existing clients; no compliance details
+are invented for those records. Duty cards and vehicle lists retain their simplified
+presentation; these changes restore the vehicle entry/edit options.

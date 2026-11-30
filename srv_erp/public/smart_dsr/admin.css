@@ -787,3 +787,24 @@ body {
 #dsr-admin .allocated-vehicle-picker [data-new-vehicle]:not([hidden]) { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; }
 #dsr-admin .allocated-vehicle-picker [data-new-vehicle] label { flex: 1 1 180px; }
 #dsr-admin .detail-grid .is-editing input:is([type="date"], [type="datetime-local"]) { min-height: 44px; }
+
+/* Vehicle forms use their own responsive width instead of the generic record dialog. */
+#dsr-admin #admin-dialog.vehicle-form-dialog {
+	width: min(760px, calc(100vw - 24px));
+}
+#dsr-admin #admin-dialog.vehicle-form-dialog form {
+	width: 100%;
+	max-width: none;
+}
+
+/* Full vehicle entry: two columns on desktop and one column on phones. */
+#dsr-admin #admin-dialog.vehicle-form-dialog form { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+#dsr-admin #admin-dialog.vehicle-form-dialog form > label:has([name="allocated_to"]),
+#dsr-admin #admin-dialog.vehicle-form-dialog form > button,
+#dsr-admin .vehicle-documents { grid-column: 1 / -1; }
+#dsr-admin .vehicle-documents { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; padding: 16px; border: 1px solid var(--dsr-border); border-radius: 6px; }
+#dsr-admin .vehicle-documents legend { font-size: 13px; padding: 0 6px; }
+#dsr-admin .vehicle-documents .dsr-checkbox-option { display: flex; align-items: center; gap: 8px; }
+#dsr-admin .vehicle-documents input[type="checkbox"] { width: auto; flex: 0 0 auto; }
+#dsr-admin .vehicle-add-details { display: grid; gap: 12px; flex-basis: 100%; min-width: 0; }
+@media (max-width: 600px) { #dsr-admin #admin-dialog.vehicle-form-dialog form { grid-template-columns: minmax(0, 1fr); } }
