@@ -1,6 +1,6 @@
 # Smart DSR uses existing User accounts
 
-Every **enabled, authenticated User** can open `/smart-dsr` with the existing Frappe email/password login. Administrator is included. Employee ID, Employee records, Employee status, Sales Person mapping and `Sales User`/`Sales Rapl` roles are no longer prerequisites for entering Smart DSR. Guest and disabled/deleted accounts remain blocked. No accounts, passwords, Employees or Sales Persons are automatically created.
+An **enabled, authenticated User** assigned the **Smart DSR**, **Sales Person** or **Sales Manager** role can open `/app/smart-dsr` with the existing Frappe email/password login. Either Smart DSR admin role and the existing admin profiles also retain access. Administrator is included. Employee ID, Employee records, Employee status, Sales Person mapping and `Sales User`/`Sales Rapl` roles are no longer prerequisites for entering Smart DSR. Guest and disabled/deleted accounts remain blocked. No accounts, passwords, Employees or Sales Persons are automatically created.
 
 Sign in using the same account created under `/app/user` at `/login?redirect-to=/smart-dsr`. Existing password validation, sessions, CSRF, rate limits and any configured two-factor authentication remain unchanged. Each browser retains its own login session.
 
@@ -88,3 +88,18 @@ Invalid state prefixes, zero-only registration numbers, missing components, exce
 Official references: [State registration marks](https://transport.telangana.gov.in/html/registration-statecodes.html), [BH-series format](https://www.pib.gov.in/PressReleasePage.aspx?PRID=1749841&lang=2&reg=48). Telangana TG and existing TS marks are retained rather than rewriting existing registrations.
 
 Vehicle validation verification: four backend tests passed (supported/invalid formats, API rejection before insertion, and a complete user-only duty lifecycle); browser checks also passed invalid input rejection, uppercase/separator normalization and normalized submission. Evidence: `/tmp/smart-dsr-vehicle-number-tests.log`.
+
+
+### Smart DSR page role
+
+Select **Smart DSR** on a User or inside any custom Role Profile, save the User,
+and sign out/in. The role opens `/app/smart-dsr` and exposes **Smart DSR** in Desk
+command search. It does not replace the default Home workspace. Account identity
+and reads remain scoped to that User; disabled Users and deactivated Smart DSR
+access remain blocked. The role does not grant Smart DSR Admin, the manual
+Overdues register, or unrelated ERP document permissions. Existing duty, customer,
+vehicle document and cash validation continue to apply. Vehicle allocation accepts
+this role without requiring Sales Person or Sales Manager roles.
+
+Install/migrate creates the role and updates the Desk Page allowlist; it does not
+assign the role to existing Users or Role Profiles automatically.

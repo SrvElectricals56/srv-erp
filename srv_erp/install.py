@@ -1,7 +1,7 @@
 import frappe
 from frappe.custom.doctype.custom_field.custom_field import create_custom_fields
 
-from srv_erp.customer.customer import configure_customer_group_required
+from srv_erp.customer.customer import configure_customer_group_required, configure_customer_personal_dates
 from srv_erp.item.variant_auto_creation import (
 	set_srv_settings_defaults,
 	sync_brand_master_values_to_attribute,
@@ -11,6 +11,8 @@ from srv_erp.masters.setup import (
 	ensure_masters_roles,
 	setup_masters_module,
 )
+from srv_erp.overdues_permissions import ensure_role as ensure_overdues_role
+from srv_erp.overdues_permissions import setup as setup_overdues_access
 from srv_erp.package_barcode.service import DEFAULT_BARCODE_NAMING_SERIES, QTY_RULE_ALLOW_MANUAL
 from srv_erp.patches.add_item_group_sales_order_uom import execute as configure_item_group_sales_order_uom
 from srv_erp.patches.add_sales_order_brand_filter import execute as configure_sales_order_brand_filter
@@ -30,6 +32,7 @@ from srv_erp.selling.sales_order_ui import (
 	set_sales_order_ui_defaults,
 )
 from srv_erp.selling.sales_person_user_mapping import sync_all_sales_person_user_permissions
+from srv_erp.smart_dsr.access import ensure_role as ensure_smart_dsr_role
 from srv_erp.stock.stock_balance_report import use_srv_stock_balance_report
 from srv_erp.tree_group_filters import configure_tree_group_list_filters
 from srv_erp.user_occasions import setup_user_occasion_fields
@@ -37,6 +40,8 @@ from srv_erp.workspace import ensure_home_workspace_shortcuts
 
 
 def before_migrate():
+	ensure_smart_dsr_role()
+	ensure_overdues_role()
 	ensure_production_roles()
 	ensure_dsr_roles()
 	ensure_masters_roles()
@@ -44,7 +49,9 @@ def before_migrate():
 
 def after_install():
 	setup_user_occasion_fields()
+	setup_overdues_access()
 	configure_customer_group_required()
+	configure_customer_personal_dates()
 	configure_sales_order_brand_filter()
 	configure_item_group_sales_order_uom()
 	setup_production()
@@ -81,7 +88,9 @@ def after_install():
 
 def after_migrate():
 	setup_user_occasion_fields()
+	setup_overdues_access()
 	configure_customer_group_required()
+	configure_customer_personal_dates()
 	configure_sales_order_brand_filter()
 	configure_item_group_sales_order_uom()
 	setup_production()
