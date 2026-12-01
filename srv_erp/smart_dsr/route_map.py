@@ -1,15 +1,52 @@
 """Build display-only route segments without joining missing or implausible GPS intervals."""
 
 from itertools import pairwise
+from math import isfinite
 
 from frappe.utils import get_datetime
 
 from .policy import UNVERIFIED_INTERVAL, distance
 
 
+def usable_location(point):
+	"""Float defaults at (0, 0) with no accuracy are not a recorded location."""
+	try:
+		values = [point.get("latitude"), point.get("longitude")]
+		if any(
+			value is None or isinstance(value, bool) or (isinstance(value, str) and not value.strip())
+			for value in values
+		):
+			return False
+		lat, lon = map(float, values)
+		accuracy = float(point.get("accuracy") or 0)
+		if not isfinite(accuracy) or accuracy < 0:
+			return False
+		return (
+			isfinite(lat)
+			and isfinite(lon)
+			and -90 <= lat <= 90
+			and -180 <= lon <= 180
+			and not (lat == 0 and lon == 0 and accuracy <= 0)
+		)
+	except (TypeError, ValueError, OverflowError):
+		return False
+
+
 def route_segments(points, max_gap=300, max_speed=160, max_accuracy=50):
 	segments, gaps = [], []
 	for previous, current in pairwise(points):
+		if not usable_location(previous) or not usable_location(current):
+			endpoint = current if usable_location(current) else previous if usable_location(previous) else {}
+			gaps.append(
+				{
+					"from": previous.get("captured_at"),
+					"to": current.get("captured_at"),
+					"latitude": endpoint.get("latitude"),
+					"longitude": endpoint.get("longitude"),
+					"reason": "Missing GPS location",
+				}
+			)
+			continue
 		seconds = (
 			get_datetime(current["captured_at"]) - get_datetime(previous["captured_at"])
 		).total_seconds()

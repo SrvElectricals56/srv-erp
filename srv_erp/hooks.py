@@ -35,7 +35,6 @@ app_include_css = [
 	"/assets/srv_erp/css/salesperson_home.css?v=20261121-14",
 ]
 app_include_js = [
-	"/assets/srv_erp/js/dialog_keyboard_core.js?v=20261128-column-settings-1",
 	"erp_shortcuts.bundle.js",
 	"/assets/srv_erp/js/home_collections.js?v=20261121-4",
 	"/assets/srv_erp/js/salesperson_home.js?v=20261123-1",
@@ -43,11 +42,13 @@ app_include_js = [
 	"/assets/srv_erp/js/customer_quick_entry.js?v=20261127-customer-personal-dates-2",
 	"/assets/srv_erp/js/dynamic_item_request.js",
 	"grid_overrides.bundle.js",
-	"/assets/srv_erp/js/smart_dsr_search.js?v=20261123-1",
-	"/assets/srv_erp/js/overdues_cache.js?v=22",
+	"/assets/srv_erp/js/smart_dsr_search.js?v=20261130-role-access-1",
+	"/assets/srv_erp/js/overdues_cache.js?v=23",
 ]
 
 boot_session = [
+	"srv_erp.smart_dsr.access.add_access_to_boot",
+	"srv_erp.overdues_permissions.add_access_to_boot",
 	"srv_erp.smart_dsr.home.boot_session",
 	"srv_erp.smart_dsr.admin_permissions.add_admin_access_to_boot",
 	"srv_erp.grid_column_templates.add_grid_column_templates_to_boot",
@@ -85,7 +86,11 @@ doctype_js = {
 	"Item Attribute": "public/js/item_attribute_variant_sync.js",
 	"Brand": ["public/js/item_attribute_variant_sync.js", "public/js/brand_variant_rules.js"],
 	"Item Price": "public/js/item_price.js",
-	"Sales Order": ["public/js/sales_order.js", "public/smart_dsr/sales_order_return.js"],
+	"Sales Order": [
+		"public/js/sales_order.js",
+		"public/js/sales_order_autosave.js",
+		"public/smart_dsr/sales_order_return.js",
+	],
 	"Purchase Receipt": [
 		"public/js/package_barcode/namespace.js",
 		"public/js/package_barcode/stock_table_display.js",
@@ -174,6 +179,9 @@ doctype_list_js = {
 
 # Installation
 # ------------
+
+# Deliver due occasion reminders when a new authenticated session starts.
+on_session_creation = "srv_erp.user_occasions.on_session_creation"
 
 # before_install = "srv_erp.install.before_install"
 after_install = "srv_erp.install.after_install"
@@ -333,14 +341,6 @@ doc_events = {
 	},
 }
 
-# Keep GSTIN validation alongside any other Customer validators.
-_customer_validate = doc_events["Customer"].get("validate", [])
-if isinstance(_customer_validate, str):
-	_customer_validate = [_customer_validate]
-if "srv_erp.customer.customer.validate_unique_gstin" not in _customer_validate:
-	_customer_validate.append("srv_erp.customer.customer.validate_unique_gstin")
-doc_events["Customer"]["validate"] = _customer_validate
-
 # Scheduled Tasks
 # ---------------
 
@@ -375,6 +375,8 @@ scheduler_events = {
 # 		"srv_erp.tasks.monthly"
 # 	],
 # }
+
+scheduler_events["daily"].append("srv_erp.user_occasions.send_user_occasion_reminders")
 
 # Testing
 # -------
