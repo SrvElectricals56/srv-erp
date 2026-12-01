@@ -4,6 +4,7 @@ import frappe
 
 
 HOME_WORKSPACE_SHORTCUTS = (
+	
 	("Item", "DocType", "Item"),
 	("Customer", "DocType", "Customer"),
 	("Supplier", "DocType", "Supplier"),
