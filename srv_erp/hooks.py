@@ -289,7 +289,10 @@ doc_events = {
 		"on_update": "srv_erp.item.variant_auto_creation.handle_item_attribute_update",
 	},
 	"Brand": {
-		"validate": "srv_erp.item.variant_auto_creation.validate_brand_abbreviation",
+		"validate": [
+			"srv_erp.item.variant_auto_creation.validate_brand_abbreviation",
+			"srv_erp.srv_erp.doctype.brand_schedule_date.brand_schedule_date.validate_brand_schedule_dates",
+		],
 		"on_update": "srv_erp.item.variant_auto_creation.handle_brand_update",
 		"on_trash": "srv_erp.item.variant_auto_creation.handle_brand_delete",
 	},
