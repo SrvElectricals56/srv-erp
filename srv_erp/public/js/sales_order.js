@@ -585,6 +585,9 @@ function user_cannot_self_approve(frm) {
 }
 
 function refresh_sales_order_item_approval_indicator(frm) {
+	// Draft preparation and autosaves stay quiet. Show approval guidance once
+	// the user has explicitly sent the saved order for review.
+	if (!frm.doc.custom_order_sent_for_review) return;
 	if (frm.doc.docstatus !== 0) {
 		return;
 	}
@@ -710,7 +713,11 @@ frappe.ui.form.on("Sales Order", {
 		add_delivery_item_filter_button(frm);
 	},
 
-	async brand_filter(frm) {
+	srv_order_review_ready(frm) {
+		refresh_sales_order_item_approval_indicator(frm);
+	},
+
+	brand_filter(frm) {
 		setup_sales_order_brand_filter(frm);
 		await apply_brand_schedule_delivery_date(frm);
 	},
