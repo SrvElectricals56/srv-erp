@@ -699,3 +699,112 @@ body {
 #dsr-admin .report-selector p { margin: 8px 0 0; }
 #dsr-admin .report-tools { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 #dsr-admin .report-tools .hint { flex: 1 1 260px; }
+
+
+/* Keep duty actions in their own row, below the dialog title and close button. */
+#dsr-admin #admin-dialog > .section-title {
+	display: flex;
+	flex-direction: row;
+	flex-wrap: nowrap;
+	align-items: flex-start;
+}
+#dsr-admin #admin-dialog > .section-title h2 {
+	min-width: 0;
+	margin: 0;
+	overflow-wrap: anywhere;
+}
+#dsr-admin #admin-dialog > .section-title [data-close] {
+	flex: 0 0 44px;
+	width: 44px;
+	padding: 0;
+}
+#dsr-admin .duty-detail-actions {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: stretch;
+	gap: 10px;
+	min-width: 0;
+	margin: 0 0 20px;
+	padding: 0 0 16px;
+	border-bottom: 1px solid var(--dsr-border);
+}
+#dsr-admin .duty-detail-actions > :is(button, a) {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	flex: 0 1 auto;
+	position: static;
+	min-width: 120px;
+	min-height: 44px;
+	max-width: 100%;
+	margin: 0;
+	padding: 10px 16px;
+	line-height: 1.4;
+	white-space: normal;
+	overflow-wrap: anywhere;
+	text-align: center;
+	text-decoration: none;
+	border-radius: 6px;
+}
+#dsr-admin .duty-detail-actions > [data-action="delete-duty"] {
+	color: var(--red-600, #c53030);
+}
+#dsr-admin .save-confirm-actions {
+	flex-wrap: wrap;
+}
+@media (max-width: 600px) {
+	#dsr-admin .duty-detail-actions {
+		display: grid;
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+	}
+	#dsr-admin .duty-detail-actions > :is(button, a) {
+		width: 100%;
+		min-width: 0;
+	}
+}
+@media (max-width: 360px) {
+	#dsr-admin .duty-detail-actions {
+		grid-template-columns: minmax(0, 1fr);
+	}
+}
+
+#dsr-admin .inline-edit-actions { grid-column: 1 / -1; display: flex; align-items: center; flex-wrap: wrap; gap: 10px; width: 100%; }
+#dsr-admin .inline-edit-actions [role="status"] { color: var(--dsr-muted); font-size: 13px; }
+#dsr-admin .detail-grid .is-editing { border-color: var(--dsr-primary); }
+#dsr-admin .detail-grid .is-editing :is(input, select, textarea) { width: 100%; min-width: 0; max-width: 100%; }
+#dsr-admin .detail-grid .is-editing textarea { min-height: 88px; resize: vertical; }
+#dsr-admin .duty-detail-actions > [hidden] { display: none; }
+
+#dsr-admin .detail-grid > .inline-table-field { grid-column: 1 / -1; min-width: 0; }
+#dsr-admin .inline-child-table { display: grid; gap: 12px; min-width: 0; }
+#dsr-admin .inline-child-table table { min-width: 620px; }
+#dsr-admin .inline-child-table :is(input, select, textarea) { min-width: 130px !important; }
+#dsr-admin .inline-child-table [data-add-child] { justify-self: start; }
+
+#dsr-admin .allocated-vehicle-picker { display: grid; gap: 10px; min-width: 0; }
+#dsr-admin .allocated-vehicle-picker [hidden] { display: none; }
+#dsr-admin .allocated-vehicle-picker p { margin: 0; }
+#dsr-admin .allocated-vehicle-picker [data-new-vehicle]:not([hidden]) { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; }
+#dsr-admin .allocated-vehicle-picker [data-new-vehicle] label { flex: 1 1 180px; }
+#dsr-admin .detail-grid .is-editing input:is([type="date"], [type="datetime-local"]) { min-height: 44px; }
+
+/* Vehicle forms use their own responsive width instead of the generic record dialog. */
+#dsr-admin #admin-dialog.vehicle-form-dialog {
+	width: min(760px, calc(100vw - 24px));
+}
+#dsr-admin #admin-dialog.vehicle-form-dialog form {
+	width: 100%;
+	max-width: none;
+}
+
+/* Full vehicle entry: two columns on desktop and one column on phones. */
+#dsr-admin #admin-dialog.vehicle-form-dialog form { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+#dsr-admin #admin-dialog.vehicle-form-dialog form > label:has([name="allocated_to"]),
+#dsr-admin #admin-dialog.vehicle-form-dialog form > button,
+#dsr-admin .vehicle-documents { grid-column: 1 / -1; }
+#dsr-admin .vehicle-documents { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; padding: 16px; border: 1px solid var(--dsr-border); border-radius: 6px; }
+#dsr-admin .vehicle-documents legend { font-size: 13px; padding: 0 6px; }
+#dsr-admin .vehicle-documents .dsr-checkbox-option { display: flex; align-items: center; gap: 8px; }
+#dsr-admin .vehicle-documents input[type="checkbox"] { width: auto; flex: 0 0 auto; }
+#dsr-admin .vehicle-add-details { display: grid; gap: 12px; flex-basis: 100%; min-width: 0; }
+@media (max-width: 600px) { #dsr-admin #admin-dialog.vehicle-form-dialog form { grid-template-columns: minmax(0, 1fr); } }

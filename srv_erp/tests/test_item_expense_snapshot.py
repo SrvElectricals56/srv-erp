@@ -1,0 +1,82 @@
+from types import SimpleNamespace
+from unittest import TestCase
+from unittest.mock import patch
+
+from srv_erp.stock.item_expense_snapshot import (
+	calculate_costs,
+	get_item_expense,
+	get_inward_rows,
+)
+
+
+class FakeDocument(SimpleNamespace):
+	def get(self, fieldname, default=None):
+		return getattr(self, fieldname, default)
+
+
+class TestItemExpenseSnapshot(TestCase):
+	def test_stock_entry_captures_target_only_rows(self):
+		doc = FakeDocument(
+			doctype="Stock Entry",
+			items=[
+				SimpleNamespace(name="OUTPUT", item_code="ITEM-1", s_warehouse=None, t_warehouse="Finished", transfer_qty=3),
+				SimpleNamespace(name="TRANSFER", item_code="ITEM-2", s_warehouse="Stores", t_warehouse="Finished", transfer_qty=4),
+				SimpleNamespace(name="ISSUE", item_code="ITEM-3", s_warehouse="Stores", t_warehouse=None, transfer_qty=5),
+			],
+		)
+
+		rows = list(get_inward_rows(doc))
+
+		self.assertEqual([(row.name, qty) for row, qty in rows], [("OUTPUT", 3)])
+
+	def test_purchase_receipt_uses_stock_uom_quantity(self):
+		doc = FakeDocument(
+			doctype="Purchase Receipt",
+			items=[
+				SimpleNamespace(name="ROW-1", item_code="ITEM-1", stock_qty=6),
+				SimpleNamespace(name="ROW-2", item_code="ITEM-2", stock_qty=0),
+			],
+		)
+
+		rows = list(get_inward_rows(doc))
+
+		self.assertEqual([(row.name, qty) for row, qty in rows], [("ROW-1", 6)])
+
+	def test_stock_reconciliation_records_only_positive_adjustments(self):
+		doc = FakeDocument(
+			doctype="Stock Reconciliation",
+			items=[
+				SimpleNamespace(name="ADD", item_code="ITEM-1", qty=8, current_qty=5),
+				SimpleNamespace(name="REMOVE", item_code="ITEM-2", qty=3, current_qty=5),
+			],
+		)
+
+		rows = list(get_inward_rows(doc))
+
+		self.assertEqual([(row.name, qty) for row, qty in rows], [("ADD", 3)])
+
+	def test_single_current_item_expense_is_used(self):
+		with patch("srv_erp.stock.item_expense_snapshot.frappe") as frappe:
+			frappe.get_all.return_value = [SimpleNamespace(name="ITEM-EXPENSE-1")]
+			frappe.get_doc.return_value = "current-item-expense"
+
+			selected = get_item_expense("ITEM-1")
+
+		self.assertEqual(selected, "current-item-expense")
+		frappe.get_doc.assert_called_once_with("Item Expense", "ITEM-EXPENSE-1")
+
+	def test_costs_are_scaled_from_template_uom_to_stock_uom(self):
+		item_expense = SimpleNamespace(
+			qty=2,
+			expense=[
+				SimpleNamespace(exp_name="Material", exp_type="Raw Material", exp_amount=10),
+				SimpleNamespace(exp_name="Labor", exp_type="General", exp_amount=2),
+			],
+		)
+		item_expense.get = lambda key: getattr(item_expense, key, [])
+
+		costs = calculate_costs(item_expense, inward_qty=12, conversion_factor=6)
+
+		self.assertEqual(costs["unit_cost"], 1)
+		self.assertEqual(costs["total_cost"], 12)
+		self.assertEqual([component["exp_amount"] for component in costs["components"]], [10, 2])

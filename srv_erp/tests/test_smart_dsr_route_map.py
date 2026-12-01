@@ -7,7 +7,7 @@ from unittest.mock import Mock, patch
 import frappe
 
 from srv_erp.smart_dsr import admin, api
-from srv_erp.smart_dsr.route_map import route_segments
+from srv_erp.smart_dsr.route_map import route_segments, usable_location
 
 
 class TestRouteSegments(unittest.TestCase):
@@ -64,6 +64,28 @@ class TestRouteSegments(unittest.TestCase):
 	def test_empty_and_single_point_routes(self):
 		self.assertEqual(route_segments([]), ([], []))
 		self.assertEqual(route_segments([self.point(0)]), ([], []))
+
+	def test_missing_default_location_is_not_a_route_point_or_a_bridge(self):
+		missing = dict(self.point(1), latitude=0, longitude=0, accuracy=0)
+		segments, gaps = route_segments([self.point(0), missing, self.point(2, 28.002)])
+		self.assertEqual(segments, [])
+		self.assertEqual(len(gaps), 2)
+		self.assertTrue(all(gap["latitude"] != 0 for gap in gaps))
+
+	def test_missing_blank_and_out_of_range_coordinates_are_not_usable(self):
+		for point in (
+			{"latitude": None, "longitude": 77},
+			{"latitude": "", "longitude": 77},
+			{"latitude": 91, "longitude": 77},
+			{"latitude": 28, "longitude": float("nan")},
+			{"latitude": 0, "longitude": 0, "accuracy": 0},
+		):
+			with self.subTest(point=point):
+				self.assertFalse(usable_location(point))
+
+	def test_real_zero_axis_coordinates_are_preserved(self):
+		for lat, lon in [(0, 77), (28, 0), (0, 0)]:
+			self.assertTrue(usable_location({"latitude": lat, "longitude": lon, "accuracy": 5}))
 
 
 class TestRouteAccess(unittest.TestCase):

@@ -202,6 +202,69 @@ class TestProductionScheduling(FrappeTestCase):
 			}
 		).insert()
 
+	def test_update_plan_adds_and_removes_dated_rows(self):
+		from srv_erp.production.updates import get_plan, update_plan
+
+		schedule, _ = self.schedule()
+		before = get_plan(schedule.name)
+		added = dict(before[0], item=before[0].item_code or before[0].template, planned_date="2026-10-09", target_qty=7)
+		result = update_plan(schedule.name, [], "Add dated work", added=[added])
+		self.assertEqual(result, {"updated": 0, "added": 1, "deleted": 0})
+		current = get_plan(schedule.name)
+		self.assertEqual(len(current), len(before) + 1)
+		new_row = next(row for row in current if row.name not in {row.name for row in before})
+		self.assertEqual(schedule.reload().items[0].planned_qty, 37)
+		update_plan(schedule.name, [], "Remove dated work", deleted=[new_row])
+		self.assertEqual(len(get_plan(schedule.name)), len(before))
+		self.assertEqual(frappe.db.get_value(ASSIGNMENT, new_row.name, "status"), "Cancelled")
+		self.assertEqual(schedule.reload().items[0].planned_qty, 30)
+
+	def test_update_plan_adds_new_item_and_variant(self):
+		from srv_erp.production.updates import get_plan, update_plan
+
+		schedule, _ = self.schedule()
+		before = get_plan(schedule.name)
+		with patch("srv_erp.masters.dynamic_item.guard.validate_dynamic_item_insert"):
+			template = frappe.copy_doc(frappe.get_doc("Item", self.template))
+			template.item_code = self.template + "-Extra-" + frappe.generate_hash(length=6)
+			template.insert()
+			variant = frappe.copy_doc(frappe.get_doc("Item", self.variant))
+			variant.item_code = template.name + "-V"
+			variant.variant_of = template.name
+			variant.insert()
+		added = dict(before[0], item=template.name, item_code=variant.name, planned_date="2026-10-09", target_qty=7)
+		self.assertEqual(update_plan(schedule.name, [], added=[added])["added"], 1)
+		new = next(row for row in get_plan(schedule.name) if row.name not in {row.name for row in before})
+		self.assertEqual((new.template, new.item_code), (template.name, variant.name))
+		child = frappe.get_doc("SRV Production Schedule Item", new.schedule_item)
+		self.assertEqual((child.parent, child.docstatus, child.planned_qty), (schedule.name, 1, 7))
+		bad = dict(added, item=self.template, planned_date="2026-10-10")
+		with self.assertRaisesRegex(frappe.ValidationError, "belonging"):
+			update_plan(schedule.name, [], added=[bad])
+		self.assertEqual(len(get_plan(schedule.name)), len(before) + 1)
+
+	def test_update_plan_rejects_added_duplicate_without_saving_edits(self):
+		from srv_erp.production.updates import get_plan, update_plan
+
+		schedule, _ = self.schedule()
+		rows = get_plan(schedule.name)
+		added = dict(rows[0], item=rows[0].item_code or rows[0].template)
+		rows[1].target_qty = 15
+		with self.assertRaisesRegex(frappe.ValidationError, "collision"):
+			update_plan(schedule.name, [rows[1]], "Add duplicate", added=[added])
+		self.assertEqual(frappe.db.get_value(ASSIGNMENT, rows[1].name, "target_qty"), 10)
+		self.assertEqual(len(get_plan(schedule.name)), len(rows))
+
+	def test_update_plan_cannot_remove_referenced_row(self):
+		from srv_erp.production.updates import get_plan, update_plan
+
+		schedule, names = self.schedule()
+		self.entry(names[0], 4).submit()
+		row = next(row for row in get_plan(schedule.name) if row.name == names[0])
+		with self.assertRaisesRegex(frappe.ValidationError, "referenced"):
+			update_plan(schedule.name, [], "Remove produced work", deleted=[row])
+		self.assertNotEqual(frappe.db.get_value(ASSIGNMENT, names[0], "status"), "Cancelled")
+
 	def test_update_plan_after_production_preserves_entry_and_rolls_up(self):
 		from srv_erp.production.updates import get_plan, update_plan
 
@@ -230,7 +293,7 @@ class TestProductionScheduling(FrappeTestCase):
 			)
 		)
 
-	def test_update_plan_rejects_underproduction_target_without_partial_changes(self):
+	def test_update_plan_allows_target_below_production(self):
 		from srv_erp.production.updates import get_plan, update_plan
 
 		schedule, names = self.schedule()
@@ -238,9 +301,10 @@ class TestProductionScheduling(FrappeTestCase):
 		rows = get_plan(schedule.name)
 		rows[0].target_qty = 15
 		rows[1].target_qty = 3
-		with self.assertRaisesRegex(frappe.ValidationError, "Update row 2.*target 3.*submitted production 4"):
-			update_plan(schedule.name, rows[:2], "Reduce quantities")
-		self.assertEqual(frappe.db.get_value(ASSIGNMENT, names[0], "target_qty"), 10)
+		update_plan(schedule.name, rows[:2], "Reduce quantities")
+		self.assertEqual(frappe.db.get_value(ASSIGNMENT, names[0], "target_qty"), 15)
+		self.assertEqual(frappe.db.get_value(ASSIGNMENT, names[1], "remaining_qty"), 0)
+		self.assertEqual(frappe.db.get_value(ASSIGNMENT, names[1], "completed_qty"), 4)
 
 	def test_update_plan_detects_stale_production_and_plan(self):
 		from srv_erp.production.updates import get_plan, update_plan
@@ -283,12 +347,23 @@ class TestProductionScheduling(FrappeTestCase):
 		rows[1].planned_date = first_date
 		self.assertEqual(update_plan(schedule.name, rows[:2], "Swap days"), {"updated": 2})
 
-	def test_update_plan_requires_reason_valid_fields_and_distinct_rows(self):
+	def test_update_plan_saves_without_reason(self):
 		from srv_erp.production.updates import get_plan, update_plan
 
 		schedule, _ = self.schedule()
 		row = get_plan(schedule.name)[0]
-		with self.assertRaisesRegex(frappe.ValidationError, "reason"):
+		row.target_qty += 1
+		self.assertEqual(update_plan(schedule.name, [row]), {"updated": 1})
+		self.assertEqual(frappe.db.get_value(ASSIGNMENT, row.name, "target_qty"), row.target_qty)
+
+	def test_update_plan_optional_reason_valid_fields_and_distinct_rows(self):
+		from srv_erp.production.updates import get_plan, update_plan
+
+		schedule, _ = self.schedule()
+		row = get_plan(schedule.name)[0]
+		with self.assertRaisesRegex(frappe.ValidationError, "No dates"):
+			update_plan(schedule.name, [row])
+		with self.assertRaisesRegex(frappe.ValidationError, "No dates"):
 			update_plan(schedule.name, [row], " ")
 		with self.assertRaisesRegex(frappe.ValidationError, "No dates"):
 			update_plan(schedule.name, [row], "No changes")
@@ -378,8 +453,9 @@ class TestProductionScheduling(FrappeTestCase):
 		self.assertEqual(frappe.get_doc(ASSIGNMENT, names[0]).remaining_qty, 6)
 		second = self.entry(names[0], 6).submit()
 		self.assertEqual(frappe.get_doc(ASSIGNMENT, names[0]).status, "Completed")
-		with self.assertRaises(frappe.ValidationError):
-			self.entry(names[0], 1).submit()
+		extra = self.entry(names[0], 1).submit()
+		self.assertEqual(submitted_qty(names[0]), 11)
+		extra.cancel()
 		second.cancel()
 		self.assertEqual(frappe.get_doc(ASSIGNMENT, names[0]).completed_qty, 4)
 		self.assertEqual(frappe.get_doc(ASSIGNMENT, names[0]).status, "In Progress")
@@ -606,6 +682,37 @@ class TestProductionScheduling(FrappeTestCase):
 		choices = production_item_query("Item", "", "name", 0, 100, {"assignment": fixed.assignment})
 		self.assertEqual([row[0] for row in choices], [fixed.item_code])
 
+	def test_production_entry_without_assignment(self):
+		entry = frappe.get_doc({
+			"doctype": ENTRY,
+			"company": self.company,
+			"supervisor": self.supervisors[0],
+			"production_date": frappe.utils.nowdate(),
+			"items": [{"item_code": self.variant, "qty": 2}],
+		}).insert()
+		self.assertFalse(entry.schedule)
+		self.assertFalse(entry.items[0].assignment)
+		self.assertEqual(entry.items[0].uom, frappe.db.get_value("Item", self.variant, "stock_uom"))
+		entry.submit()
+		self.assertEqual(entry.status, "Submitted")
+		entry.cancel()
+		self.assertEqual(entry.status, "Cancelled")
+
+	def test_scheduled_entry_without_assignment(self):
+		schedule = self.multi_schedule()
+		entry = frappe.get_doc({
+			"doctype": ENTRY,
+			"schedule": schedule.name,
+			"company": self.company,
+			"supervisor": self.supervisors[0],
+			"production_date": frappe.utils.nowdate(),
+			"items": [{"item_code": self.variant, "qty": 2}],
+		}).insert()
+		entry.submit()
+		self.assertEqual(entry.schedule, schedule.name)
+		self.assertFalse(entry.items[0].assignment)
+		entry.cancel()
+
 	def test_multi_item_variant_plan_mapping_and_progress(self):
 		from srv_erp.production.service import make_production_entry
 
@@ -659,7 +766,7 @@ class TestProductionScheduling(FrappeTestCase):
 		self.assertEqual(schedule.reload().percent_completed, 100)
 		self.assertEqual(submitted_qty(row.assignment), 10)
 
-	def test_multi_item_duplicate_rows_cannot_exceed_one_source_target(self):
+	def test_multi_item_duplicate_rows_allow_exceeding_source_target(self):
 		from srv_erp.production.service import make_production_entry
 
 		schedule = self.multi_schedule(rows=[{"template": self.template, "qty_per_occurrence": 10}])
@@ -669,9 +776,8 @@ class TestProductionScheduling(FrappeTestCase):
 			"items", {"assignment": entry.items[0].assignment, "item_code": self.second_variant(), "qty": 6}
 		)
 		entry.insert()
-		with self.assertRaises(frappe.ValidationError):
-			entry.submit()
-		self.assertEqual(submitted_qty(entry.items[0].assignment), 0)
+		entry.submit()
+		self.assertEqual(submitted_qty(entry.items[0].assignment), 12)
 
 	def test_multi_item_schedule_rejects_invalid_variant_and_duplicates(self):
 		with self.assertRaises(frappe.ValidationError):
@@ -1428,7 +1534,7 @@ class TestProductionScheduling(FrappeTestCase):
 		self.assertEqual({row.completed_qty for row in schedule.items}, {10, 20})
 		self.assertEqual(frappe.get_doc(ENTRY, entry.name).docstatus, 1)
 
-	def test_overproduction_error_names_output_row_date_and_pending_quantity(self):
+	def test_overproduction_submits_and_preserves_actual_quantity(self):
 		from srv_erp.production.service import make_production_entry
 
 		schedule = self.multi_schedule(
@@ -1437,10 +1543,9 @@ class TestProductionScheduling(FrappeTestCase):
 		entry = make_production_entry(schedule.name)
 		entry.items[0].qty = 11
 		entry.insert()
-		with self.assertRaisesRegex(
-			frappe.ValidationError, r"Entry row\(s\) 1:.*2026-10-01.*10.*pending.*11"
-		):
-			entry.submit()
+		entry.submit()
+		self.assertEqual(submitted_qty(entry.items[0].assignment), 11)
+		self.assertEqual(frappe.db.get_value(ASSIGNMENT, entry.items[0].assignment, "remaining_qty"), 0)
 
 	def test_migration_preserves_preexisting_submitted_overlapping_recurrence(self):
 		from srv_erp.production.migrate import execute

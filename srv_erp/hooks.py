@@ -42,11 +42,13 @@ app_include_js = [
 	"/assets/srv_erp/js/customer_quick_entry.js?v=20261127-customer-personal-dates-2",
 	"/assets/srv_erp/js/dynamic_item_request.js",
 	"grid_overrides.bundle.js",
-	"/assets/srv_erp/js/smart_dsr_search.js?v=20261123-1",
-	"/assets/srv_erp/js/overdues_cache.js?v=22",
+	"/assets/srv_erp/js/smart_dsr_search.js?v=20261130-role-access-1",
+	"/assets/srv_erp/js/overdues_cache.js?v=23",
 ]
 
 boot_session = [
+	"srv_erp.smart_dsr.access.add_access_to_boot",
+	"srv_erp.overdues_permissions.add_access_to_boot",
 	"srv_erp.smart_dsr.home.boot_session",
 	"srv_erp.smart_dsr.admin_permissions.add_admin_access_to_boot",
 	"srv_erp.grid_column_templates.add_grid_column_templates_to_boot",
@@ -173,6 +175,9 @@ doctype_list_js = {
 
 # Installation
 # ------------
+
+# Deliver due occasion reminders when a new authenticated session starts.
+on_session_creation = "srv_erp.user_occasions.on_session_creation"
 
 # before_install = "srv_erp.install.before_install"
 after_install = "srv_erp.install.after_install"
@@ -308,9 +313,13 @@ doc_events = {
 	},
 	"Stock Entry": {
 		"validate": "srv_erp.package_barcode.service.validate_stock_transaction",
+		"on_submit": "srv_erp.stock.item_expense_snapshot.capture_inward_costs",
+		"on_cancel": "srv_erp.stock.item_expense_snapshot.cancel_inward_cost_snapshots",
 	},
 	"Purchase Receipt": {
 		"validate": "srv_erp.package_barcode.service.validate_stock_transaction",
+		"on_submit": "srv_erp.stock.item_expense_snapshot.capture_inward_costs",
+		"on_cancel": "srv_erp.stock.item_expense_snapshot.cancel_inward_cost_snapshots",
 	},
 	"Delivery Note": {
 		"validate": [
@@ -326,6 +335,8 @@ doc_events = {
 	"Stock Reconciliation": {
 		"before_validate": "srv_erp.package_barcode.service.sync_stock_transaction_package_quantities",
 		"validate": "srv_erp.package_barcode.service.validate_stock_transaction",
+		"on_submit": "srv_erp.stock.item_expense_snapshot.capture_inward_costs",
+		"on_cancel": "srv_erp.stock.item_expense_snapshot.cancel_inward_cost_snapshots",
 	},
 }
 
@@ -363,6 +374,8 @@ scheduler_events = {
 # 		"srv_erp.tasks.monthly"
 # 	],
 # }
+
+scheduler_events["daily"].append("srv_erp.user_occasions.send_user_occasion_reminders")
 
 # Testing
 # -------
