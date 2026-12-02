@@ -308,9 +308,13 @@ doc_events = {
 	},
 	"Stock Entry": {
 		"validate": "srv_erp.package_barcode.service.validate_stock_transaction",
+		"on_submit": "srv_erp.stock.item_expense_snapshot.capture_inward_costs",
+		"on_cancel": "srv_erp.stock.item_expense_snapshot.cancel_inward_cost_snapshots",
 	},
 	"Purchase Receipt": {
 		"validate": "srv_erp.package_barcode.service.validate_stock_transaction",
+		"on_submit": "srv_erp.stock.item_expense_snapshot.capture_inward_costs",
+		"on_cancel": "srv_erp.stock.item_expense_snapshot.cancel_inward_cost_snapshots",
 	},
 	"Delivery Note": {
 		"validate": [
@@ -326,6 +330,8 @@ doc_events = {
 	"Stock Reconciliation": {
 		"before_validate": "srv_erp.package_barcode.service.sync_stock_transaction_package_quantities",
 		"validate": "srv_erp.package_barcode.service.validate_stock_transaction",
+		"on_submit": "srv_erp.stock.item_expense_snapshot.capture_inward_costs",
+		"on_cancel": "srv_erp.stock.item_expense_snapshot.cancel_inward_cost_snapshots",
 	},
 }
 
