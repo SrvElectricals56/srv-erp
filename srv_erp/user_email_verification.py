@@ -1,0 +1,114 @@
+"""Require proof of email ownership before inserting a User."""
+
+import hashlib
+import secrets
+import time
+
+import frappe
+from frappe import _
+from frappe.utils import validate_email_address
+
+OTP_LIFETIME = 600
+MAX_ATTEMPTS = 5
+
+
+def _email(value):
+	email = (value or "").strip().lower()
+	if not email or validate_email_address(email, throw=True) != email:
+		frappe.throw(_("Enter a single valid email address."))
+	return email
+
+
+def _key(email):
+	identity = f"{frappe.session.user}:{email}"
+	return "srv_user_email_otp:" + hashlib.sha256(identity.encode()).hexdigest()
+
+
+def _digest(code):
+	return hashlib.sha256(code.encode()).hexdigest()
+
+
+@frappe.whitelist(methods=["POST"])
+def send_otp(email):
+	"""Only an authenticated user creator may request verification email."""
+	frappe.has_permission("User", "create", throw=True)
+	email = _email(email)
+	if frappe.db.exists("User", email):
+		frappe.throw(_("A User with this email already exists."))
+	cache = frappe.cache
+	key = _key(email)
+	with cache.lock(cache.make_key(key + ":lock"), timeout=30, blocking_timeout=5):
+		now = time.time()
+		state = cache.get_value(key, expires=True)
+		if state and now - state["sent_at"] < 60:
+			frappe.throw(_("Please wait 60 seconds before requesting another OTP."))
+		# Bound requests across different email addresses as well.
+		rate_key = "srv_user_email_otp_rate:" + frappe.session.user
+		count = cache.incr(cache.make_key(rate_key))
+		if count == 1:
+			cache.expire(cache.make_key(rate_key), 3600)
+		if count > 20:
+			frappe.throw(_("OTP email limit reached. Try again in one hour."))
+		code = f"{secrets.randbelow(1000000):06d}"
+		frappe.sendmail(
+			recipients=[email],
+			subject=_("Verify your email for a new User account"),
+			message=_("Your verification code is {0}. It expires in 10 minutes. If you did not request an account, ignore this email.").format(code),
+			now=True,
+		)
+		cache.set_value(key, {"digest": _digest(code), "sent_at": now, "attempts": 0}, expires_in_sec=OTP_LIFETIME)
+	return {"expires_in": OTP_LIFETIME}
+
+
+def validate_new_user(doc, method=None):
+	"""Enforce verification for every insertion, including REST and imports."""
+	# Standard accounts are created by Frappe during site installation.
+	if doc.name in ("Administrator", "Guest"):
+		return
+	email = _email(doc.email)
+	code = str(doc.get("email_verification_otp") or "").strip()
+	doc.__dict__.pop("email_verification_otp", None)
+	_check_otp(email, code, consume=True)
+
+
+@frappe.whitelist(methods=["POST"])
+def verify_otp(email, code):
+	frappe.has_permission("User", "create", throw=True)
+	_check_otp(_email(email), str(code or "").strip(), consume=False)
+	return True
+
+
+def _check_otp(email, code, consume):
+	cache = frappe.cache
+	key = _key(email)
+	with cache.lock(cache.make_key(key + ":lock"), timeout=10, blocking_timeout=5):
+		state = cache.get_value(key, expires=True)
+		if not state or time.time() - state["sent_at"] >= OTP_LIFETIME:
+			frappe.throw(_("Send an email verification OTP before creating this User."))
+		if state["attempts"] >= MAX_ATTEMPTS:
+			frappe.throw(_("Too many incorrect OTP attempts. Request a new OTP."))
+		if not secrets.compare_digest(state["digest"], _digest(code)):
+			state["attempts"] += 1
+			remaining = max(1, int(OTP_LIFETIME - (time.time() - state["sent_at"])))
+			cache.set_value(key, state, expires_in_sec=remaining)
+			frappe.throw(_("Incorrect email verification OTP."))
+		if consume:
+			cache.delete_key(key)
+
+
+def setup_email_verification():
+	from frappe.custom.doctype.custom_field.custom_field import create_custom_fields
+
+	create_custom_fields({"User": [{
+		"fieldname": "custom_email_verification",
+		"label": "Email Verification",
+		"fieldtype": "HTML",
+		"insert_after": "email",
+		"depends_on": "eval:doc.__islocal",
+	}, {
+		"fieldname": "custom_new_user_roles",
+		"label": "Assign Roles",
+		"fieldtype": "HTML",
+		"insert_after": "last_name",
+		"depends_on": "eval:doc.__islocal",
+	}]}, update=True)

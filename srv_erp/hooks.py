@@ -518,3 +518,9 @@ doc_events["User"] = {
 
 # Scope login landing and Desk home to Sales Person users only.
 after_request = ["srv_erp.smart_dsr.home.login_home"]
+
+# Verify ownership of the email before a new User is inserted.
+app_include_js.append("/assets/srv_erp/js/user_email_verification.js?v=20261202-verified-3")
+doc_events["User"]["before_insert"] = "srv_erp.user_email_verification.validate_new_user"
+
+after_migrate.append("srv_erp.user_email_verification.setup_email_verification")
