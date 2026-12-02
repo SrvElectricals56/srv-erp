@@ -6,6 +6,13 @@ from frappe.utils import flt
 
 class ItemExpense(Document):
 	def validate(self):
+		for index, row in enumerate(self.get("expense") or [], start=1):
+			exp_name = (row.exp_name or "").strip()
+			if not exp_name:
+				frappe.throw(
+					_("Row {0}: Exp. Name is mandatory.").format(row.idx or index)
+				)
+
 		self.total_cost = flt(
 			sum(flt(row.exp_amount, 9) for row in self.get("expense") or []),
 			6,

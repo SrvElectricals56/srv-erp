@@ -7,6 +7,7 @@ from srv_erp.stock.item_expense_snapshot import (
 	get_item_expense,
 	get_inward_rows,
 )
+from srv_erp.srv_erp.doctype.item_expense.item_expense import ItemExpense
 
 
 class FakeDocument(SimpleNamespace):
@@ -15,6 +16,19 @@ class FakeDocument(SimpleNamespace):
 
 
 class TestItemExpenseSnapshot(TestCase):
+	def test_item_expense_requires_expense_name(self):
+		doc = FakeDocument(
+			expense=[SimpleNamespace(idx=2, exp_name="   ", exp_amount=23)],
+			item_code=None,
+		)
+		doc.get = lambda fieldname, default=None: getattr(doc, fieldname, default)
+
+		with patch("srv_erp.srv_erp.doctype.item_expense.item_expense.frappe") as frappe:
+			ItemExpense.validate(doc)
+
+		frappe.throw.assert_called_once()
+		self.assertIn("Exp. Name", frappe.throw.call_args.args[0])
+
 	def test_stock_entry_captures_target_only_rows(self):
 		doc = FakeDocument(
 			doctype="Stock Entry",
