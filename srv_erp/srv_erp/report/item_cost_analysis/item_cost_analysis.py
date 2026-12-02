@@ -21,7 +21,6 @@ def validate_filters(filters):
 		if getdate(filters.from_date) > getdate(filters.to_date):
 			frappe.throw(_("From Date cannot be after To Date."))
 
-
 def get_snapshots(filters):
 	conditions = {}
 	if filters.get("from_date"):
@@ -38,7 +37,24 @@ def get_snapshots(filters):
 		]
 	if filters.get("company"):
 		conditions["company"] = filters.company
-	if filters.get("item_code"):
+	item_filters = {}
+	if filters.get("item_group"):
+		item_filters["item_group"] = filters.item_group
+	if filters.get("brand"):
+		item_filters["brand"] = filters.brand
+	if item_filters:
+		if filters.get("item_code"):
+			item_filters["name"] = filters.item_code
+		item_codes = frappe.get_all(
+			"Item",
+			filters=item_filters,
+			pluck="name",
+			limit_page_length=0,
+		)
+		if not item_codes:
+			return []
+		conditions["item_code"] = ["in", item_codes]
+	elif filters.get("item_code"):
 		conditions["item_code"] = filters.item_code
 	if filters.get("source_document_type"):
 		conditions["source_document_type"] = filters.source_document_type
@@ -66,7 +82,7 @@ def get_snapshots(filters):
 			"note",
 			"source_status",
 		],
-		order_by="posting_datetime desc, creation desc",
+		order_by="item_code asc, posting_datetime desc, creation desc",
 		limit_page_length=0,
 	)
 
@@ -133,41 +149,6 @@ def get_columns():
 			"width": 155,
 		},
 		{
-			"label": _("Company"),
-			"fieldname": "company",
-			"fieldtype": "Link",
-			"options": "Company",
-			"width": 120,
-		},
-		{
-			"label": _("Voucher Type"),
-			"fieldname": "source_document_type",
-			"fieldtype": "Link",
-			"options": "DocType",
-			"width": 150,
-		},
-		{
-			"label": _("Voucher"),
-			"fieldname": "source_document",
-			"fieldtype": "Dynamic Link",
-			"options": "source_document_type",
-			"width": 160,
-		},
-		{
-			"label": _("Source Row Type"),
-			"fieldname": "source_row_type",
-			"fieldtype": "Link",
-			"options": "DocType",
-			"width": 160,
-		},
-		{
-			"label": _("Source Row"),
-			"fieldname": "source_row",
-			"fieldtype": "Dynamic Link",
-			"options": "source_row_type",
-			"width": 160,
-		},
-		{
 			"label": _("Item"),
 			"fieldname": "item_code",
 			"fieldtype": "Link",
@@ -187,13 +168,19 @@ def get_columns():
 			"options": "UOM",
 			"width": 100,
 		},
-		{
-			"label": _("Source Item Expense"),
-			"fieldname": "item_expense",
-			"fieldtype": "Link",
-			"options": "Item Expense",
+				{
+			"label": _("Cost Per Pc"),
+			"fieldname": "unit_cost",
+			"fieldtype": "Float",
 			"width": 160,
 		},
+		{
+			"label": _("Cost Total"),
+			"fieldname": "total_cost",
+			"fieldtype": "Float",
+			"width": 150,
+		},
+	
 		{
 			"label": _("Cost Status"),
 			"fieldname": "cost_status",
@@ -201,33 +188,10 @@ def get_columns():
 			"width": 100,
 		},
 		{
-			"label": _("Manufacturing Cost per Stock UOM"),
-			"fieldname": "unit_cost",
-			"fieldtype": "Float",
+			"label": _("Source Item Expense"),
+			"fieldname": "item_expense",
+			"fieldtype": "Link",
+			"options": "Item Expense",
 			"width": 160,
-		},
-		{
-			"label": _("Manufacturing Cost Total"),
-			"fieldname": "total_cost",
-			"fieldtype": "Float",
-			"width": 150,
-		},
-		{
-			"label": _("Cost Breakdown"),
-			"fieldname": "components",
-			"fieldtype": "Data",
-			"width": 300,
-		},
-		{
-			"label": _("Note"),
-			"fieldname": "note",
-			"fieldtype": "Data",
-			"width": 220,
-		},
-		{
-			"label": _("Source Status"),
-			"fieldname": "source_status",
-			"fieldtype": "Data",
-			"width": 100,
 		},
 	]

@@ -29,9 +29,10 @@ def get_inward_rows(doc):
 
 
 def get_item_expense(item_code):
+	expense_item_code = frappe.get_cached_value("Item", item_code, "variant_of") or item_code
 	matches = frappe.get_all(
 		"Item Expense",
-		filters={"item_code": item_code},
+		filters={"item_code": expense_item_code},
 		fields=["name"],
 		limit_page_length=2,
 	)
@@ -40,7 +41,7 @@ def get_item_expense(item_code):
 	if len(matches) > 1:
 		frappe.throw(
 			_("More than one Item Expense exists for item {0}. Keep only one record per item.").format(
-				item_code
+				expense_item_code
 			)
 		)
 	return frappe.get_doc("Item Expense", matches[0].name)
@@ -109,7 +110,9 @@ def capture_inward_costs(doc, method=None):
 		}
 
 		if not item_expense:
-			snapshot_data["note"] = _("No Item Expense record exists for this item.")
+			snapshot_data["note"] = _(
+				"No Item Expense record exists for this item or its template."
+			)
 		elif flt(item_expense.qty) <= 0:
 			snapshot_data["note"] = _("The selected Item Expense must have a quantity greater than zero.")
 		elif not item_expense.uom:

@@ -29,6 +29,36 @@ class TestItemExpenseSnapshot(TestCase):
 		frappe.throw.assert_called_once()
 		self.assertIn("Exp. Name", frappe.throw.call_args.args[0])
 
+	def test_item_expense_rejects_variant_items(self):
+		doc = FakeDocument(expense=[], item_code="VARIANT-1", name="EXPENSE-1")
+
+		with (
+			patch("srv_erp.srv_erp.doctype.item_expense.item_expense.frappe") as frappe,
+			patch(
+				"srv_erp.srv_erp.doctype.item_expense.item_expense._",
+				side_effect=lambda message: message,
+			),
+		):
+			frappe.get_cached_value.return_value = "TEMPLATE-1"
+			frappe.db.exists.return_value = False
+
+			ItemExpense.validate(doc)
+
+		frappe.get_cached_value.assert_called_once_with("Item", "VARIANT-1", "variant_of")
+		frappe.throw.assert_called_once()
+		self.assertIn("TEMPLATE-1", frappe.throw.call_args.args[0])
+
+	def test_item_expense_allows_non_variant_items(self):
+		doc = FakeDocument(expense=[], item_code="ITEM-1", name="EXPENSE-1")
+
+		with patch("srv_erp.srv_erp.doctype.item_expense.item_expense.frappe") as frappe:
+			frappe.get_cached_value.return_value = None
+			frappe.db.exists.return_value = False
+
+			ItemExpense.validate(doc)
+
+		frappe.throw.assert_not_called()
+
 	def test_stock_entry_captures_target_only_rows(self):
 		doc = FakeDocument(
 			doctype="Stock Entry",
@@ -71,13 +101,32 @@ class TestItemExpenseSnapshot(TestCase):
 
 	def test_single_current_item_expense_is_used(self):
 		with patch("srv_erp.stock.item_expense_snapshot.frappe") as frappe:
+			frappe.get_cached_value.return_value = None
 			frappe.get_all.return_value = [SimpleNamespace(name="ITEM-EXPENSE-1")]
 			frappe.get_doc.return_value = "current-item-expense"
 
 			selected = get_item_expense("ITEM-1")
 
 		self.assertEqual(selected, "current-item-expense")
+		frappe.get_cached_value.assert_called_once_with("Item", "ITEM-1", "variant_of")
 		frappe.get_doc.assert_called_once_with("Item Expense", "ITEM-EXPENSE-1")
+
+	def test_variant_uses_template_item_expense(self):
+		with patch("srv_erp.stock.item_expense_snapshot.frappe") as frappe:
+			frappe.get_cached_value.return_value = "TEMPLATE-1"
+			frappe.get_all.return_value = [SimpleNamespace(name="TEMPLATE-EXPENSE")]
+			frappe.get_doc.return_value = "template-item-expense"
+
+			selected = get_item_expense("VARIANT-1")
+
+		self.assertEqual(selected, "template-item-expense")
+		frappe.get_all.assert_called_once_with(
+			"Item Expense",
+			filters={"item_code": "TEMPLATE-1"},
+			fields=["name"],
+			limit_page_length=2,
+		)
+		frappe.get_doc.assert_called_once_with("Item Expense", "TEMPLATE-EXPENSE")
 
 	def test_costs_are_scaled_from_template_uom_to_stock_uom(self):
 		item_expense = SimpleNamespace(

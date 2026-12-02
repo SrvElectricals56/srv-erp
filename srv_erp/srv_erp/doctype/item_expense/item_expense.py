@@ -21,6 +21,14 @@ class ItemExpense(Document):
 		if not self.item_code:
 			return
 
+		variant_of = frappe.get_cached_value("Item", self.item_code, "variant_of")
+		if variant_of:
+			frappe.throw(
+				_("Item Expense must be recorded for template {0}, not variant {1}.").format(
+					variant_of, self.item_code
+				)
+			)
+
 		existing = frappe.db.exists(
 			"Item Expense",
 			{"item_code": self.item_code, "name": ["!=", self.name or ""]},
