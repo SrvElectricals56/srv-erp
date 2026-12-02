@@ -344,6 +344,9 @@ scheduler_events = {
 		"srv_erp.customer.personal_date_reminders.send_personal_date_reminders",
 	],
 	"cron": {
+		"0 0 * * *": [
+			"srv_erp.stock.safety_stock_alerts.check_safety_stock_levels",
+		],
 		"*/5 * * * *": [
 			"srv_erp.smart_dsr.api.check_tracking",
 			"srv_erp.smart_dsr.api.check_night_tracking",
