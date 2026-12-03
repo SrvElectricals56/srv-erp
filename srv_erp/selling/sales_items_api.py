@@ -25,6 +25,180 @@ def get_sales_order_items(
 	warehouse=None,
 ):
 	"""Return paginated Sales Order items enriched with Bin stock quantities."""
+	ctx = _prepare_query_context(
+		page=page,
+		page_size=page_size,
+		company=company,
+		pending_only=pending_only,
+		search=search,
+		customer=customer,
+		item_code=item_code,
+		warehouse=warehouse,
+	)
+
+	total_count = cint(
+		frappe.db.sql(f"SELECT COUNT(*) {ctx.base_from}", ctx.params)[0][0]
+	)
+	pagination = _build_pagination(ctx.page_num, ctx.size, total_count)
+
+	rows = []
+	if total_count > 0 and ctx.offset < total_count:
+		priority_cutoff_date = str(add_days(getdate(), DELIVERY_PRIORITY_WINDOW_DAYS))
+		raw_rows = frappe.db.sql(
+			f"""
+			SELECT
+				so.name AS sales_order,
+				soi.name AS sales_order_item,
+				so.transaction_date,
+				COALESCE(soi.delivery_date, so.delivery_date) AS delivery_date,
+				so.status,
+				so.company,
+				so.customer,
+				COALESCE(NULLIF(so.customer_name, ''), so.customer) AS customer_name,
+				soi.item_code,
+				COALESCE(NULLIF(soi.item_name, ''), soi.item_code) AS item_name,
+				soi.uom,
+				COALESCE(NULLIF(soi.stock_uom, ''), soi.uom) AS stock_uom,
+				COALESCE(NULLIF(soi.conversion_factor, 0), 1) AS conversion_factor,
+				COALESCE(NULLIF(soi.warehouse, ''), so.set_warehouse, '') AS warehouse,
+				COALESCE(soi.qty, 0) AS so_requested_qty,
+				COALESCE(soi.delivered_qty, 0) AS so_delivered_qty
+			{ctx.base_from}
+			ORDER BY
+				CASE
+					WHEN COALESCE(soi.delivery_date, so.delivery_date) IS NOT NULL
+						AND COALESCE(soi.delivery_date, so.delivery_date) <= %(priority_cutoff_date)s
+					THEN 0
+					ELSE 1
+				END ASC,
+				so.creation ASC,
+				so.name ASC,
+				soi.idx ASC,
+				soi.name ASC
+			LIMIT %(limit)s OFFSET %(offset)s
+			""",
+			{
+				**ctx.params,
+				"priority_cutoff_date": priority_cutoff_date,
+				"limit": ctx.size,
+				"offset": ctx.offset,
+			},
+			as_dict=True,
+		)
+		stock_map = _fetch_bin_quantities(raw_rows, warehouse=ctx.warehouse)
+		rows = [_serialize_row(row, stock_map, warehouse=ctx.warehouse) for row in raw_rows]
+
+	return {
+		"data": rows,
+		"pagination": pagination,
+	}
+
+
+@frappe.whitelist()
+@frappe.read_only()
+def get_grouped_sales_order_items(
+	page=1,
+	page_size=DEFAULT_PAGE_SIZE,
+	company=None,
+	pending_only=0,
+	search=None,
+	customer=None,
+	item_code=None,
+	warehouse=None,
+):
+	"""Return paginated Sales Order items grouped by item with summed quantities."""
+	ctx = _prepare_query_context(
+		page=page,
+		page_size=page_size,
+		company=company,
+		pending_only=pending_only,
+		search=search,
+		customer=customer,
+		item_code=item_code,
+		warehouse=warehouse,
+	)
+
+	group_cols = "soi.item_code, COALESCE(NULLIF(soi.stock_uom, ''), soi.uom), so.company"
+	total_count = cint(
+		frappe.db.sql(
+			f"""
+			SELECT COUNT(*) FROM (
+				SELECT 1
+				{ctx.base_from}
+				GROUP BY {group_cols}
+			) grouped_sales_items
+			""",
+			ctx.params,
+		)[0][0]
+	)
+	pagination = _build_pagination(ctx.page_num, ctx.size, total_count)
+
+	rows = []
+	if total_count > 0 and ctx.offset < total_count:
+		priority_cutoff_date = str(add_days(getdate(), DELIVERY_PRIORITY_WINDOW_DAYS))
+		factor_expr = "COALESCE(NULLIF(soi.conversion_factor, 0), 1)"
+		pending_so_expr = "GREATEST(COALESCE(soi.qty, 0) - COALESCE(soi.delivered_qty, 0), 0)"
+		single_uom_expr = f"COUNT(DISTINCT CONCAT_WS('|', soi.uom, {factor_expr})) = 1"
+
+		raw_rows = frappe.db.sql(
+			f"""
+			SELECT
+				soi.item_code,
+				COALESCE(NULLIF(item.item_name, ''), MAX(NULLIF(soi.item_name, '')), soi.item_code) AS item_name,
+				so.company,
+				COALESCE(NULLIF(soi.stock_uom, ''), soi.uom) AS stock_uom,
+				COUNT(DISTINCT so.name) AS order_count,
+				MIN(so.transaction_date) AS transaction_date,
+				MIN(COALESCE(soi.delivery_date, so.delivery_date)) AS delivery_date,
+				CASE WHEN {single_uom_expr} THEN MAX(soi.uom) END AS uom,
+				CASE WHEN {single_uom_expr} THEN MAX({factor_expr}) END AS conversion_factor,
+				CASE WHEN {single_uom_expr} THEN SUM(COALESCE(soi.qty, 0)) END AS so_requested_qty,
+				CASE WHEN {single_uom_expr} THEN SUM(COALESCE(soi.delivered_qty, 0)) END AS so_delivered_qty,
+				CASE WHEN {single_uom_expr} THEN SUM({pending_so_expr}) END AS so_pending_qty,
+				SUM(COALESCE(soi.qty, 0) * {factor_expr}) AS requested_qty,
+				SUM(COALESCE(soi.delivered_qty, 0) * {factor_expr}) AS delivered_qty,
+				SUM({pending_so_expr} * {factor_expr}) AS pending_qty
+			{ctx.base_from}
+			GROUP BY {group_cols}, item.item_name
+			ORDER BY
+				CASE
+					WHEN MIN(COALESCE(soi.delivery_date, so.delivery_date)) IS NOT NULL
+						AND MIN(COALESCE(soi.delivery_date, so.delivery_date)) <= %(priority_cutoff_date)s
+					THEN 0
+					ELSE 1
+				END ASC,
+				MIN(so.creation) ASC,
+				item_name ASC,
+				soi.item_code ASC
+			LIMIT %(limit)s OFFSET %(offset)s
+			""",
+			{
+				**ctx.params,
+				"priority_cutoff_date": priority_cutoff_date,
+				"limit": ctx.size,
+				"offset": ctx.offset,
+			},
+			as_dict=True,
+		)
+		stock_map = _fetch_bin_quantities(raw_rows, warehouse=ctx.warehouse)
+		rows = [_serialize_grouped_row(row, stock_map, warehouse=ctx.warehouse) for row in raw_rows]
+
+	return {
+		"data": rows,
+		"pagination": pagination,
+	}
+
+
+def _prepare_query_context(
+	page=1,
+	page_size=DEFAULT_PAGE_SIZE,
+	company=None,
+	pending_only=0,
+	search=None,
+	customer=None,
+	item_code=None,
+	warehouse=None,
+):
 	if not frappe.has_permission("Sales Order", "read"):
 		frappe.throw(_("You do not have permission to read Sales Orders."), frappe.PermissionError)
 
@@ -53,71 +227,28 @@ def get_sales_order_items(
 			ON soi.parent = so.name
 			AND soi.parenttype = 'Sales Order'
 			AND soi.parentfield = 'items'
+		LEFT JOIN `tabItem` item ON item.name = soi.item_code
 		{where_clause}
 	"""
-
-	total_count = cint(
-		frappe.db.sql(f"SELECT COUNT(*) {base_from}", params)[0][0]
+	return frappe._dict(
+		page_num=page_num,
+		size=size,
+		offset=offset,
+		warehouse=warehouse,
+		base_from=base_from,
+		params=params,
 	)
+
+
+def _build_pagination(page_num, size, total_count):
 	total_pages = math.ceil(total_count / size) if total_count > 0 else 0
-
-	rows = []
-	if total_count > 0 and offset < total_count:
-		priority_cutoff_date = str(add_days(getdate(), DELIVERY_PRIORITY_WINDOW_DAYS))
-		raw_rows = frappe.db.sql(
-			f"""
-			SELECT
-				so.name AS sales_order,
-				soi.name AS sales_order_item,
-				so.transaction_date,
-				COALESCE(soi.delivery_date, so.delivery_date) AS delivery_date,
-				so.status,
-				so.company,
-				so.customer,
-				COALESCE(NULLIF(so.customer_name, ''), so.customer) AS customer_name,
-				soi.item_code,
-				COALESCE(NULLIF(soi.item_name, ''), soi.item_code) AS item_name,
-				soi.uom,
-				COALESCE(NULLIF(soi.stock_uom, ''), soi.uom) AS stock_uom,
-				COALESCE(NULLIF(soi.conversion_factor, 0), 1) AS conversion_factor,
-				COALESCE(NULLIF(soi.warehouse, ''), so.set_warehouse, '') AS warehouse,
-				COALESCE(soi.qty, 0) AS so_requested_qty,
-				COALESCE(soi.delivered_qty, 0) AS so_delivered_qty
-			{base_from}
-			ORDER BY
-				CASE
-					WHEN COALESCE(soi.delivery_date, so.delivery_date) IS NOT NULL
-						AND COALESCE(soi.delivery_date, so.delivery_date) <= %(priority_cutoff_date)s
-					THEN 0
-					ELSE 1
-				END ASC,
-				so.creation ASC,
-				so.name ASC,
-				soi.idx ASC,
-				soi.name ASC
-			LIMIT %(limit)s OFFSET %(offset)s
-			""",
-			{
-				**params,
-				"priority_cutoff_date": priority_cutoff_date,
-				"limit": size,
-				"offset": offset,
-			},
-			as_dict=True,
-		)
-		stock_map = _fetch_bin_quantities(raw_rows, warehouse=warehouse)
-		rows = [_serialize_row(row, stock_map, warehouse=warehouse) for row in raw_rows]
-
 	return {
-		"data": rows,
-		"pagination": {
-			"page": page_num,
-			"page_size": size,
-			"total_count": total_count,
-			"total_pages": total_pages,
-			"has_next": page_num < total_pages,
-			"has_prev": page_num > 1,
-		},
+		"page": page_num,
+		"page_size": size,
+		"total_count": total_count,
+		"total_pages": total_pages,
+		"has_next": page_num < total_pages,
+		"has_prev": page_num > 1,
 	}
 
 
@@ -224,19 +355,21 @@ def _fetch_bin_quantities(rows, warehouse=""):
 	}
 
 
+def _lookup_bin_stock(row, stock_map, warehouse=""):
+	if warehouse:
+		return stock_map.get(row.item_code, (0.0, 0.0))
+	return stock_map.get(
+		(row.item_code, row.company),
+		stock_map.get((row.item_code, None), (0.0, 0.0)),
+	)
+
+
 def _serialize_row(row, stock_map, warehouse=""):
 	conversion_factor = flt(row.conversion_factor) or 1.0
 	so_requested_qty = flt(row.so_requested_qty)
 	so_delivered_qty = flt(row.so_delivered_qty)
 	so_pending_qty = max(so_requested_qty - so_delivered_qty, 0.0)
-
-	if warehouse:
-		available_qty, projected_qty = stock_map.get(row.item_code, (0.0, 0.0))
-	else:
-		available_qty, projected_qty = stock_map.get(
-			(row.item_code, row.company),
-			stock_map.get((row.item_code, None), (0.0, 0.0)),
-		)
+	available_qty, projected_qty = _lookup_bin_stock(row, stock_map, warehouse=warehouse)
 
 	return {
 		"sales_order": row.sales_order,
@@ -261,6 +394,31 @@ def _serialize_row(row, stock_map, warehouse=""):
 		"so_requested_qty": so_requested_qty,
 		"so_delivered_qty": so_delivered_qty,
 		"so_pending_qty": so_pending_qty,
+	}
+
+
+def _serialize_grouped_row(row, stock_map, warehouse=""):
+	available_qty, projected_qty = _lookup_bin_stock(row, stock_map, warehouse=warehouse)
+	has_single_uom = bool(row.get("uom"))
+
+	return {
+		"transaction_date": _format_date(row.transaction_date),
+		"delivery_date": _format_date(row.delivery_date),
+		"company": row.company,
+		"item_code": row.item_code,
+		"item_name": row.item_name,
+		"order_count": cint(row.order_count),
+		"uom": row.uom if has_single_uom else None,
+		"stock_uom": row.stock_uom,
+		"conversion_factor": flt(row.conversion_factor) if has_single_uom else None,
+		"requested_qty": flt(row.requested_qty),
+		"delivered_qty": flt(row.delivered_qty),
+		"pending_qty": flt(row.pending_qty),
+		"available_qty": flt(available_qty),
+		"projected_qty": flt(projected_qty),
+		"so_requested_qty": flt(row.so_requested_qty) if has_single_uom else None,
+		"so_delivered_qty": flt(row.so_delivered_qty) if has_single_uom else None,
+		"so_pending_qty": flt(row.so_pending_qty) if has_single_uom else None,
 	}
 
 

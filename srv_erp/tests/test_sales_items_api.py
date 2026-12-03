@@ -1,3 +1,4 @@
+import json
 from datetime import date
 from unittest import TestCase
 from unittest.mock import Mock, patch
@@ -8,6 +9,11 @@ from erpnext.stock.doctype.item.test_item import make_item
 from frappe.tests.utils import FrappeTestCase
 
 from srv_erp.selling import sales_items_api
+from srv_erp.workspace import (
+	MASTER_SECTION_ID,
+	MASTER_SPACER_ID,
+	ensure_home_workspace_shortcuts,
+)
 
 
 class TestSalesItemsApiUnit(TestCase):
@@ -183,6 +189,84 @@ class TestSalesItemsApiUnit(TestCase):
 
 		self.assertEqual(result["pagination"]["page"], 1)
 		self.assertEqual(result["pagination"]["page_size"], sales_items_api.MAX_PAGE_SIZE)
+
+	def test_grouped_serializes_single_and_mixed_uom_rows(self):
+		db = Mock()
+		db.sql.side_effect = [
+			[(2,)],
+			[
+				frappe._dict(
+					item_code="ITEM-1",
+					item_name="Item One",
+					company="SRV Electricals",
+					stock_uom="PC",
+					order_count=3,
+					transaction_date=date(2026, 11, 1),
+					delivery_date=date(2026, 11, 10),
+					uom="Box",
+					conversion_factor=10.0,
+					so_requested_qty=5.0,
+					so_delivered_qty=1.0,
+					so_pending_qty=4.0,
+					requested_qty=50.0,
+					delivered_qty=10.0,
+					pending_qty=40.0,
+				),
+				frappe._dict(
+					item_code="ITEM-2",
+					item_name="Item Two",
+					company="SRV Electricals",
+					stock_uom="PC",
+					order_count=2,
+					transaction_date=date(2026, 11, 5),
+					delivery_date=date(2026, 12, 10),
+					uom=None,
+					conversion_factor=None,
+					so_requested_qty=None,
+					so_delivered_qty=None,
+					so_pending_qty=None,
+					requested_qty=35.0,
+					delivered_qty=5.0,
+					pending_qty=30.0,
+				),
+			],
+			[
+				frappe._dict(
+					item_code="ITEM-1",
+					company="SRV Electricals",
+					actual_qty=100.0,
+					projected_qty=60.0,
+				),
+			],
+		]
+
+		with (
+			patch.object(sales_items_api.frappe, "has_permission", return_value=True),
+			patch.object(
+				sales_items_api.frappe,
+				"get_list",
+				return_value="select `name` from `tabSales Order`",
+			),
+			patch.object(
+				sales_items_api,
+				"getdate",
+				side_effect=lambda *a: date(2026, 12, 2) if not a else frappe.utils.getdate(*a),
+			),
+			patch.object(sales_items_api.frappe, "db", db),
+		):
+			result = sales_items_api.get_grouped_sales_order_items(
+				company="SRV Electricals", pending_only=1
+			)
+
+		self.assertEqual(result["pagination"]["total_count"], 2)
+		self.assertEqual(result["data"][0]["uom"], "Box")
+		self.assertEqual(result["data"][0]["so_pending_qty"], 4.0)
+		self.assertEqual(result["data"][0]["pending_qty"], 40.0)
+		self.assertEqual(result["data"][0]["available_qty"], 100.0)
+		self.assertIsNone(result["data"][1]["uom"])
+		self.assertIsNone(result["data"][1]["so_pending_qty"])
+		self.assertEqual(result["data"][1]["pending_qty"], 30.0)
+		self.assertEqual(result["data"][1]["available_qty"], 0.0)
 
 
 class TestSalesItemsApiIntegration(FrappeTestCase):
@@ -533,3 +617,154 @@ class TestSalesItemsApiIntegration(FrappeTestCase):
 				created_names["later_newer_created"],
 			],
 		)
+
+	def test_home_workspace_master_section_has_sales_order_items_page_shortcut(self):
+		ensure_home_workspace_shortcuts()
+		ensure_home_workspace_shortcuts()
+
+		workspace = frappe.get_doc("Workspace", "Home")
+		shortcut = next(
+			(row for row in workspace.shortcuts if row.label == "Sales Order Items"),
+			None,
+		)
+		self.assertIsNotNone(shortcut)
+		self.assertEqual(shortcut.type, "Page")
+		self.assertEqual(shortcut.link_to, "sales-order-items")
+
+		content = json.loads(workspace.content)
+		master_header_idx = next(
+			i for i, b in enumerate(content) if b.get("id") == MASTER_SECTION_ID
+		)
+		master_spacer_idx = next(
+			i for i, b in enumerate(content) if b.get("id") == MASTER_SPACER_ID
+		)
+		shortcut_indices = [
+			i
+			for i, b in enumerate(content)
+			if b.get("type") == "shortcut"
+			and b.get("data", {}).get("shortcut_name") == "Sales Order Items"
+		]
+		self.assertEqual(len(shortcut_indices), 1)
+		self.assertGreater(shortcut_indices[0], master_header_idx)
+		self.assertLess(shortcut_indices[0], master_spacer_idx)
+
+		page_doc = frappe.get_doc("Page", "sales-order-items")
+		page_doc.load_assets()
+		self.assertIn("srv_erp.selling.sales_items_api.get_grouped_sales_order_items", page_doc.script)
+		self.assertIn("srv_erp.selling.sales_items_api.get_sales_order_items", page_doc.script)
+		self.assertIn("View Sale Orders", page_doc.script)
+		self.assertIn(".sales-order-items-page", page_doc.style)
+
+	def test_grouped_sales_order_items_sums_quantities_and_orders_by_priority(self):
+		so_1 = self._create_sales_order(
+			customer=self.customer_2,
+			item_code=self.item_1,
+			qty=3,
+			uom="Box",
+			conversion_factor=10,
+			warehouse=self.warehouse_1,
+			transaction_date="2026-12-01",
+			delivery_date="2026-12-03",
+		)
+		frappe.db.set_value(
+			"Sales Order Item", so_1.items[0].name, "delivered_qty", 1, update_modified=False
+		)
+		frappe.db.set_value(
+			"Sales Order", so_1.name, "creation", "2026-12-01 09:00:00", update_modified=False
+		)
+
+		so_2 = self._create_sales_order(
+			customer=self.customer_2,
+			item_code=self.item_1,
+			qty=5,
+			uom="Box",
+			conversion_factor=10,
+			warehouse=self.warehouse_1,
+			transaction_date="2026-12-02",
+			delivery_date="2026-12-08",
+		)
+		frappe.db.set_value(
+			"Sales Order Item", so_2.items[0].name, "delivered_qty", 2, update_modified=False
+		)
+		frappe.db.set_value(
+			"Sales Order", so_2.name, "creation", "2026-12-02 09:00:00", update_modified=False
+		)
+
+		so_3 = self._create_sales_order(
+			customer=self.customer_2,
+			item_code=self.item_2,
+			qty=10,
+			uom="Nos",
+			conversion_factor=1,
+			warehouse=self.warehouse_1,
+			transaction_date="2026-11-25",
+			delivery_date="2026-12-10",
+		)
+		frappe.db.set_value(
+			"Sales Order", so_3.name, "creation", "2026-11-25 08:00:00", update_modified=False
+		)
+
+		self._upsert_bin(self.item_1, self.warehouse_1, actual_qty=25, projected_qty=20)
+		self._upsert_bin(self.item_1, self.warehouse_2, actual_qty=15, projected_qty=15)
+		self._upsert_bin(self.item_2, self.warehouse_1, actual_qty=50, projected_qty=45)
+
+		with patch.object(
+			sales_items_api,
+			"getdate",
+			side_effect=lambda *a: date(2026, 12, 2) if not a else frappe.utils.getdate(*a),
+		):
+			res = sales_items_api.get_grouped_sales_order_items(
+				company=self.company,
+				customer=self.customer_2,
+				pending_only=1,
+				page_size=20,
+			)
+
+		self.assertEqual(res["pagination"]["total_count"], 2)
+		self.assertEqual([r["item_code"] for r in res["data"]], [self.item_1, self.item_2])
+
+		row1 = res["data"][0]
+		self.assertEqual(row1["order_count"], 2)
+		self.assertEqual(row1["delivery_date"], "2026-12-03")
+		self.assertEqual(row1["transaction_date"], "2026-12-01")
+		self.assertEqual(row1["uom"], "Box")
+		self.assertEqual(row1["stock_uom"], "Nos")
+		self.assertEqual(row1["so_requested_qty"], 8.0)
+		self.assertEqual(row1["so_delivered_qty"], 3.0)
+		self.assertEqual(row1["so_pending_qty"], 5.0)
+		self.assertEqual(row1["requested_qty"], 80.0)
+		self.assertEqual(row1["delivered_qty"], 30.0)
+		self.assertEqual(row1["pending_qty"], 50.0)
+		self.assertEqual(row1["available_qty"], 40.0)
+
+		# Mixed UOMs on the same item fall back to stock_uom totals cleanly
+		so_4 = self._create_sales_order(
+			customer=self.customer_2,
+			item_code=self.item_1,
+			qty=4,
+			uom="Nos",
+			conversion_factor=1,
+			warehouse=self.warehouse_1,
+			transaction_date="2026-12-02",
+			delivery_date="2026-12-09",
+		)
+		self.assertTrue(so_4.name)
+		with patch.object(
+			sales_items_api,
+			"getdate",
+			side_effect=lambda *a: date(2026, 12, 2) if not a else frappe.utils.getdate(*a),
+		):
+			mixed_res = sales_items_api.get_grouped_sales_order_items(
+				company=self.company,
+				customer=self.customer_2,
+				item_code=self.item_1,
+				pending_only=1,
+			)
+
+		mixed_row = mixed_res["data"][0]
+		self.assertEqual(mixed_row["order_count"], 3)
+		self.assertIsNone(mixed_row["uom"])
+		self.assertIsNone(mixed_row["so_pending_qty"])
+		self.assertEqual(mixed_row["requested_qty"], 84.0)
+		self.assertEqual(mixed_row["delivered_qty"], 30.0)
+		self.assertEqual(mixed_row["pending_qty"], 54.0)
