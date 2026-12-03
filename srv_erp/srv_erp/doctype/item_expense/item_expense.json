@@ -39,7 +39,8 @@
         {
             "fieldname": "qty",
             "fieldtype": "Int",
-            "label": "Qty"
+            "label": "Qty",
+            "default": 1
         },
         {
             "fieldname": "totals",

@@ -27,6 +27,7 @@ HOME_WORKSPACE_SHORTCUTS = (
 	("Purchase Order", "DocType", "Purchase Order"),
 	("Stock Ledger", "Report", "Stock Ledger"),
 	("Stock Balance", "Report", "Stock Balance"),
+	("Item Cost Analysis", "Report", "Item Cost Analysis"),
 )
 
 HOME_WORKSPACE_REMOVED_SHORTCUTS = {
