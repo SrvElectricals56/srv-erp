@@ -1,0 +1,270 @@
+"""Whitelisted API for fetching Sales Order items with stock quantities."""
+
+import math
+
+import frappe
+from frappe import _
+from frappe.utils import add_days, cint, flt, getdate, sbool
+
+CLOSED_SALES_ORDER_STATUS = "Closed"
+DEFAULT_PAGE_SIZE = 20
+MAX_PAGE_SIZE = 200
+DELIVERY_PRIORITY_WINDOW_DAYS = 2
+
+
+@frappe.whitelist()
+@frappe.read_only()
+def get_sales_order_items(
+	page=1,
+	page_size=DEFAULT_PAGE_SIZE,
+	company=None,
+	pending_only=0,
+	search=None,
+	customer=None,
+	item_code=None,
+	warehouse=None,
+):
+	"""Return paginated Sales Order items enriched with Bin stock quantities."""
+	if not frappe.has_permission("Sales Order", "read"):
+		frappe.throw(_("You do not have permission to read Sales Orders."), frappe.PermissionError)
+
+	page_num = max(cint(page), 1)
+	size = min(max(cint(page_size) or DEFAULT_PAGE_SIZE, 1), MAX_PAGE_SIZE)
+	offset = (page_num - 1) * size
+
+	company = _clean_text(company)
+	search = _clean_text(search)
+	customer = _clean_text(customer)
+	item_code = _clean_text(item_code)
+	warehouse = _clean_text(warehouse)
+	only_pending = bool(sbool(pending_only))
+
+	permitted_so_query = _build_permitted_sales_order_query(company=company, customer=customer)
+	where_clause, params = _build_item_conditions(
+		only_pending=only_pending,
+		search=search,
+		item_code=item_code,
+	)
+
+	base_from = f"""
+		FROM ({permitted_so_query}) permitted_so
+		INNER JOIN `tabSales Order` so ON so.name = permitted_so.name
+		INNER JOIN `tabSales Order Item` soi
+			ON soi.parent = so.name
+			AND soi.parenttype = 'Sales Order'
+			AND soi.parentfield = 'items'
+		{where_clause}
+	"""
+
+	total_count = cint(
+		frappe.db.sql(f"SELECT COUNT(*) {base_from}", params)[0][0]
+	)
+	total_pages = math.ceil(total_count / size) if total_count > 0 else 0
+
+	rows = []
+	if total_count > 0 and offset < total_count:
+		priority_cutoff_date = str(add_days(getdate(), DELIVERY_PRIORITY_WINDOW_DAYS))
+		raw_rows = frappe.db.sql(
+			f"""
+			SELECT
+				so.name AS sales_order,
+				soi.name AS sales_order_item,
+				so.transaction_date,
+				COALESCE(soi.delivery_date, so.delivery_date) AS delivery_date,
+				so.status,
+				so.company,
+				so.customer,
+				COALESCE(NULLIF(so.customer_name, ''), so.customer) AS customer_name,
+				soi.item_code,
+				COALESCE(NULLIF(soi.item_name, ''), soi.item_code) AS item_name,
+				soi.uom,
+				COALESCE(NULLIF(soi.stock_uom, ''), soi.uom) AS stock_uom,
+				COALESCE(NULLIF(soi.conversion_factor, 0), 1) AS conversion_factor,
+				COALESCE(NULLIF(soi.warehouse, ''), so.set_warehouse, '') AS warehouse,
+				COALESCE(soi.qty, 0) AS so_requested_qty,
+				COALESCE(soi.delivered_qty, 0) AS so_delivered_qty
+			{base_from}
+			ORDER BY
+				CASE
+					WHEN COALESCE(soi.delivery_date, so.delivery_date) IS NOT NULL
+						AND COALESCE(soi.delivery_date, so.delivery_date) <= %(priority_cutoff_date)s
+					THEN 0
+					ELSE 1
+				END ASC,
+				so.creation ASC,
+				so.name ASC,
+				soi.idx ASC,
+				soi.name ASC
+			LIMIT %(limit)s OFFSET %(offset)s
+			""",
+			{
+				**params,
+				"priority_cutoff_date": priority_cutoff_date,
+				"limit": size,
+				"offset": offset,
+			},
+			as_dict=True,
+		)
+		stock_map = _fetch_bin_quantities(raw_rows, warehouse=warehouse)
+		rows = [_serialize_row(row, stock_map, warehouse=warehouse) for row in raw_rows]
+
+	return {
+		"data": rows,
+		"pagination": {
+			"page": page_num,
+			"page_size": size,
+			"total_count": total_count,
+			"total_pages": total_pages,
+			"has_next": page_num < total_pages,
+			"has_prev": page_num > 1,
+		},
+	}
+
+
+def _clean_text(value):
+	return str(value).strip() if value is not None else ""
+
+
+def _build_permitted_sales_order_query(company="", customer=""):
+	filters = {
+		"docstatus": 1,
+		"status": ["!=", CLOSED_SALES_ORDER_STATUS],
+	}
+	if company:
+		filters["company"] = company
+	if customer:
+		filters["customer"] = customer
+
+	query = frappe.get_list(
+		"Sales Order",
+		fields=["name"],
+		filters=filters,
+		order_by=None,
+		limit_page_length=0,
+		distinct=True,
+		run=False,
+	)
+	return str(query).strip().rstrip(";")
+
+
+def _build_item_conditions(only_pending=False, search="", item_code=""):
+	conditions = ["COALESCE(soi.item_code, '') != ''"]
+	params = {}
+
+	if only_pending:
+		conditions.append("COALESCE(soi.qty, 0) > COALESCE(soi.delivered_qty, 0)")
+
+	if item_code:
+		conditions.append("soi.item_code = %(item_code)s")
+		params["item_code"] = item_code
+
+	if search:
+		escaped_search = (
+			search[:140]
+			.replace("\\", "\\\\")
+			.replace("%", "\\%")
+			.replace("_", "\\_")
+		)
+		conditions.append(
+			"("
+			"so.name LIKE %(search)s "
+			"OR so.customer LIKE %(search)s "
+			"OR COALESCE(so.customer_name, '') LIKE %(search)s "
+			"OR soi.item_code LIKE %(search)s "
+			"OR COALESCE(soi.item_name, '') LIKE %(search)s"
+			")"
+		)
+		params["search"] = f"%{escaped_search}%"
+
+	return "WHERE " + " AND ".join(conditions), params
+
+
+def _fetch_bin_quantities(rows, warehouse=""):
+	item_codes = list({row.item_code for row in rows if row.get("item_code")})
+	if not item_codes:
+		return {}
+
+	if warehouse:
+		bin_rows = frappe.db.sql(
+			"""
+			SELECT
+				item_code,
+				COALESCE(actual_qty, 0) AS actual_qty,
+				COALESCE(projected_qty, 0) AS projected_qty
+			FROM `tabBin`
+			WHERE item_code IN %(item_codes)s
+				AND warehouse = %(warehouse)s
+			""",
+			{"item_codes": tuple(item_codes), "warehouse": warehouse},
+			as_dict=True,
+		)
+		return {
+			row.item_code: (flt(row.actual_qty), flt(row.projected_qty))
+			for row in bin_rows
+		}
+
+	bin_rows = frappe.db.sql(
+		"""
+		SELECT
+			b.item_code,
+			w.company,
+			COALESCE(SUM(b.actual_qty), 0) AS actual_qty,
+			COALESCE(SUM(b.projected_qty), 0) AS projected_qty
+		FROM `tabBin` b
+		LEFT JOIN `tabWarehouse` w ON w.name = b.warehouse
+		WHERE b.item_code IN %(item_codes)s
+		GROUP BY b.item_code, w.company
+		""",
+		{"item_codes": tuple(item_codes)},
+		as_dict=True,
+	)
+	return {
+		(row.item_code, row.company): (flt(row.actual_qty), flt(row.projected_qty))
+		for row in bin_rows
+	}
+
+
+def _serialize_row(row, stock_map, warehouse=""):
+	conversion_factor = flt(row.conversion_factor) or 1.0
+	so_requested_qty = flt(row.so_requested_qty)
+	so_delivered_qty = flt(row.so_delivered_qty)
+	so_pending_qty = max(so_requested_qty - so_delivered_qty, 0.0)
+
+	if warehouse:
+		available_qty, projected_qty = stock_map.get(row.item_code, (0.0, 0.0))
+	else:
+		available_qty, projected_qty = stock_map.get(
+			(row.item_code, row.company),
+			stock_map.get((row.item_code, None), (0.0, 0.0)),
+		)
+
+	return {
+		"sales_order": row.sales_order,
+		"sales_order_item": row.sales_order_item,
+		"transaction_date": _format_date(row.transaction_date),
+		"delivery_date": _format_date(row.delivery_date),
+		"status": row.status,
+		"company": row.company,
+		"customer": row.customer,
+		"customer_name": row.customer_name,
+		"item_code": row.item_code,
+		"item_name": row.item_name,
+		"uom": row.uom,
+		"stock_uom": row.stock_uom,
+		"conversion_factor": conversion_factor,
+		"warehouse": row.warehouse,
+		"requested_qty": flt(so_requested_qty * conversion_factor),
+		"delivered_qty": flt(so_delivered_qty * conversion_factor),
+		"pending_qty": flt(so_pending_qty * conversion_factor),
+		"available_qty": flt(available_qty),
+		"projected_qty": flt(projected_qty),
+		"so_requested_qty": so_requested_qty,
+		"so_delivered_qty": so_delivered_qty,
+		"so_pending_qty": so_pending_qty,
+	}
+
+
+def _format_date(value):
+	if not value:
+		return None
+	return str(getdate(value))
