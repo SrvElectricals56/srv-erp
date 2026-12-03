@@ -32,7 +32,7 @@ class TestItemCostAnalysisReport(TestCase):
 		)
 		self.assertEqual(
 			mock_frappe.get_all.call_args_list[1].kwargs["order_by"],
-			"item_code asc, posting_datetime desc, creation desc",
+			"item_code asc, posting_datetime asc, creation asc",
 		)
 
 	def test_no_items_match_group_and_brand(self):

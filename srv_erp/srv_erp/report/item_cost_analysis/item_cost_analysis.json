@@ -32,6 +32,18 @@
             "options": "Item"
         },
         {
+            "fieldname": "item_group",
+            "fieldtype": "Link",
+            "label": "Item Group",
+            "options": "Item Group"
+        },
+        {
+            "fieldname": "brand",
+            "fieldtype": "Link",
+            "label": "Brand",
+            "options": "Brand"
+        },
+        {
             "fieldname": "source_document_type",
             "fieldtype": "Select",
             "label": "Voucher Type",
