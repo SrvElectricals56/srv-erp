@@ -35,6 +35,45 @@ def get_sales_order_items(
 		item_code=item_code,
 		warehouse=warehouse,
 	)
+	return _fetch_sales_order_items(ctx)
+
+
+@frappe.whitelist()
+@frappe.read_only()
+def get_sales_order_items_by_item_group(
+	item_group=None,
+	item_group_id=None,
+	page=1,
+	page_size=DEFAULT_PAGE_SIZE,
+	company=None,
+	pending_only=0,
+	search=None,
+	customer=None,
+	item_code=None,
+	warehouse=None,
+):
+	"""Return paginated Sales Order items scoped to a permitted Item Group tree."""
+	ctx = _prepare_query_context(
+		page=page,
+		page_size=page_size,
+		company=company,
+		pending_only=pending_only,
+		search=search,
+		customer=customer,
+		item_code=item_code,
+		warehouse=warehouse,
+		item_group=item_group if _clean_text(item_group) else item_group_id,
+		include_item_group_scope=True,
+	)
+	return _fetch_sales_order_items(ctx)
+
+
+def _fetch_sales_order_items(ctx):
+	if ctx.empty_result:
+		return {
+			"data": [],
+			"pagination": _build_pagination(ctx.page_num, ctx.size, 0),
+		}
 
 	total_count = cint(
 		frappe.db.sql(f"SELECT COUNT(*) {ctx.base_from}", ctx.params)[0][0]
@@ -198,6 +237,8 @@ def _prepare_query_context(
 	customer=None,
 	item_code=None,
 	warehouse=None,
+	item_group=None,
+	include_item_group_scope=False,
 ):
 	if not frappe.has_permission("Sales Order", "read"):
 		frappe.throw(_("You do not have permission to read Sales Orders."), frappe.PermissionError)
@@ -211,7 +252,28 @@ def _prepare_query_context(
 	customer = _clean_text(customer)
 	item_code = _clean_text(item_code)
 	warehouse = _clean_text(warehouse)
+	item_group = _clean_text(item_group)
 	only_pending = bool(sbool(pending_only))
+
+	item_group_join = ""
+	if include_item_group_scope:
+		if not frappe.has_permission("Item Group", "read"):
+			frappe.throw(_("You do not have permission to read Item Groups."), frappe.PermissionError)
+		permitted_ig_query = _build_permitted_item_group_query(item_group=item_group)
+		if permitted_ig_query is None:
+			return frappe._dict(
+				page_num=page_num,
+				size=size,
+				offset=offset,
+				warehouse=warehouse,
+				empty_result=True,
+				base_from="",
+				params={},
+			)
+		item_group_join = (
+			f"INNER JOIN ({permitted_ig_query}) permitted_ig "
+			"ON permitted_ig.name = COALESCE(NULLIF(item.item_group, ''), soi.item_group)"
+		)
 
 	permitted_so_query = _build_permitted_sales_order_query(company=company, customer=customer)
 	where_clause, params = _build_item_conditions(
@@ -228,6 +290,7 @@ def _prepare_query_context(
 			AND soi.parenttype = 'Sales Order'
 			AND soi.parentfield = 'items'
 		LEFT JOIN `tabItem` item ON item.name = soi.item_code
+		{item_group_join}
 		{where_clause}
 	"""
 	return frappe._dict(
@@ -235,9 +298,31 @@ def _prepare_query_context(
 		size=size,
 		offset=offset,
 		warehouse=warehouse,
+		empty_result=False,
 		base_from=base_from,
 		params=params,
 	)
+
+
+def _build_permitted_item_group_query(item_group=""):
+	filters = {}
+	if item_group:
+		bounds = frappe.db.get_value("Item Group", item_group, ["lft", "rgt"], as_dict=True)
+		if not bounds:
+			return None
+		filters["lft"] = [">=", bounds.lft]
+		filters["rgt"] = ["<=", bounds.rgt]
+
+	query = frappe.get_list(
+		"Item Group",
+		fields=["name"],
+		filters=filters,
+		order_by=None,
+		limit_page_length=0,
+		distinct=True,
+		run=False,
+	)
+	return str(query).strip().rstrip(";")
 
 
 def _build_pagination(page_num, size, total_count):

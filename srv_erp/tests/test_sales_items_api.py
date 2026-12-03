@@ -268,6 +268,113 @@ class TestSalesItemsApiUnit(TestCase):
 		self.assertEqual(result["data"][1]["pending_qty"], 30.0)
 		self.assertEqual(result["data"][1]["available_qty"], 0.0)
 
+	def test_by_item_group_requires_item_group_permission(self):
+		with (
+			patch.object(
+				sales_items_api.frappe,
+				"has_permission",
+				side_effect=lambda doctype, ptype: doctype != "Item Group",
+			),
+			patch.object(sales_items_api.frappe, "throw", side_effect=frappe.PermissionError),
+		):
+			with self.assertRaises(frappe.PermissionError):
+				sales_items_api.get_sales_order_items_by_item_group(item_group="Ventoguard")
+
+	def test_by_item_group_returns_empty_for_unknown_item_group(self):
+		db = Mock()
+		db.get_value.return_value = None
+		with (
+			patch.object(sales_items_api.frappe, "has_permission", return_value=True),
+			patch.object(sales_items_api.frappe, "db", db),
+		):
+			result = sales_items_api.get_sales_order_items_by_item_group(
+				item_group="Does Not Exist", page=1, page_size=15
+			)
+
+		self.assertEqual(result["data"], [])
+		self.assertEqual(
+			result["pagination"],
+			{
+				"page": 1,
+				"page_size": 15,
+				"total_count": 0,
+				"total_pages": 0,
+				"has_next": False,
+				"has_prev": False,
+			},
+		)
+		db.sql.assert_not_called()
+
+	def test_by_item_group_accepts_item_group_id_and_returns_same_format(self):
+		db = Mock()
+		db.get_value.return_value = frappe._dict(lft=10, rgt=25)
+		db.sql.side_effect = [
+			[(1,)],
+			[
+				frappe._dict(
+					sales_order="SO-0010",
+					sales_order_item="row-10",
+					transaction_date=date(2026, 12, 1),
+					delivery_date=date(2026, 12, 3),
+					status="To Deliver and Bill",
+					company="SRV Electricals",
+					customer="CUST-1",
+					customer_name="Customer One",
+					item_code="ITEM-1",
+					item_name="Item One",
+					uom="PC",
+					stock_uom="PC",
+					conversion_factor=1.0,
+					warehouse="Stores - SE",
+					so_requested_qty=5.0,
+					so_delivered_qty=1.0,
+				)
+			],
+			[
+				frappe._dict(
+					item_code="ITEM-1",
+					company="SRV Electricals",
+					actual_qty=20.0,
+					projected_qty=16.0,
+				)
+			],
+		]
+
+		with (
+			patch.object(sales_items_api.frappe, "has_permission", return_value=True),
+			patch.object(
+				sales_items_api.frappe,
+				"get_list",
+				side_effect=[
+					"select distinct `name` from `tabItem Group`",
+					"select `name` from `tabSales Order`",
+				],
+			) as get_list,
+			patch.object(
+				sales_items_api,
+				"getdate",
+				side_effect=lambda *a: date(2026, 12, 2) if not a else frappe.utils.getdate(*a),
+			),
+			patch.object(sales_items_api.frappe, "db", db),
+		):
+			result = sales_items_api.get_sales_order_items_by_item_group(
+				item_group_id="Parent Group",
+				company="SRV Electricals",
+				pending_only=1,
+			)
+
+		self.assertEqual(get_list.call_args_list[0].args[0], "Item Group")
+		self.assertEqual(
+			get_list.call_args_list[0].kwargs["filters"],
+			{"lft": [">=", 10], "rgt": ["<=", 25]},
+		)
+		count_sql = db.sql.call_args_list[0].args[0]
+		self.assertIn("INNER JOIN (select distinct `name` from `tabItem Group`) permitted_ig", count_sql)
+		self.assertEqual(result["pagination"]["total_count"], 1)
+		self.assertEqual(result["data"][0]["sales_order"], "SO-0010")
+		self.assertEqual(result["data"][0]["pending_qty"], 4.0)
+		self.assertEqual(result["data"][0]["available_qty"], 20.0)
+
 
 class TestSalesItemsApiIntegration(FrappeTestCase):
 	@classmethod
@@ -768,3 +875,143 @@ class TestSalesItemsApiIntegration(FrappeTestCase):
 		self.assertEqual(mixed_row["requested_qty"], 84.0)
 		self.assertEqual(mixed_row["delivered_qty"], 30.0)
 		self.assertEqual(mixed_row["pending_qty"], 54.0)
+
+	def test_by_item_group_filters_descendants_and_respects_user_permissions(self):
+		parent_group = "_Test SIA Group Parent"
+		child_a = "_Test SIA Group Child A"
+		child_b = "_Test SIA Group Child B"
+
+		for group_name, parent_name, is_group in (
+			(parent_group, "All Item Groups", 1),
+			(child_a, parent_group, 0),
+			(child_b, parent_group, 0),
+		):
+			if not frappe.db.exists("Item Group", group_name):
+				frappe.get_doc(
+					{
+						"doctype": "Item Group",
+						"item_group_name": group_name,
+						"parent_item_group": parent_name,
+						"is_group": is_group,
+					}
+				).insert()
+
+		item_a = make_item(
+			"_Test SIA Group Item A",
+			{"is_stock_item": 1, "stock_uom": "Nos", "item_group": child_a},
+		).name
+		item_b = make_item(
+			"_Test SIA Group Item B",
+			{"is_stock_item": 1, "stock_uom": "Nos", "item_group": child_b},
+		).name
+
+		so_a = self._create_sales_order(
+			customer=self.customer_2,
+			item_code=item_a,
+			qty=3,
+			warehouse=self.warehouse_1,
+			transaction_date="2026-12-01",
+			delivery_date="2026-12-03",
+		)
+		so_b = self._create_sales_order(
+			customer=self.customer_2,
+			item_code=item_b,
+			qty=7,
+			warehouse=self.warehouse_1,
+			transaction_date="2026-12-02",
+			delivery_date="2026-12-04",
+		)
+
+		leaf_res = sales_items_api.get_sales_order_items_by_item_group(
+			item_group=child_a,
+			company=self.company,
+			customer=self.customer_2,
+			pending_only=1,
+		)
+		self.assertEqual([r["sales_order"] for r in leaf_res["data"]], [so_a.name])
+		self.assertEqual(
+			set(leaf_res["data"][0].keys()),
+			{
+				"sales_order",
+				"sales_order_item",
+				"transaction_date",
+				"delivery_date",
+				"status",
+				"company",
+				"customer",
+				"customer_name",
+				"item_code",
+				"item_name",
+				"uom",
+				"stock_uom",
+				"conversion_factor",
+				"warehouse",
+				"requested_qty",
+				"delivered_qty",
+				"pending_qty",
+				"available_qty",
+				"projected_qty",
+				"so_requested_qty",
+				"so_delivered_qty",
+				"so_pending_qty",
+			},
+		)
+
+		parent_res = sales_items_api.get_sales_order_items_by_item_group(
+			item_group_id=parent_group,
+			company=self.company,
+			customer=self.customer_2,
+			pending_only=1,
+		)
+		self.assertEqual({r["sales_order"] for r in parent_res["data"]}, {so_a.name, so_b.name})
+
+		test_user = "sia-group-supervisor@example.com"
+		if not frappe.db.exists("User", test_user):
+			frappe.get_doc(
+				{
+					"doctype": "User",
+					"email": test_user,
+					"first_name": "SIA Supervisor",
+					"send_welcome_email": 0,
+					"roles": [
+						{"role": "Stock User"},
+						{"role": "SRV Production Supervisor"},
+					],
+				}
+			).insert()
+
+		frappe.get_doc(
+			{
+				"doctype": "User Permission",
+				"user": test_user,
+				"allow": "Item Group",
+				"for_value": child_a,
+				"apply_to_all_doctypes": 1,
+			}
+		).insert()
+
+		frappe.set_user(test_user)
+		# Even when requesting the parent group or no group, only Child A is returned
+		scoped_parent_res = sales_items_api.get_sales_order_items_by_item_group(
+			item_group=parent_group,
+			company=self.company,
+			customer=self.customer_2,
+			pending_only=1,
+		)
+		self.assertEqual([r["sales_order"] for r in scoped_parent_res["data"]], [so_a.name])
+
+		scoped_all_res = sales_items_api.get_sales_order_items_by_item_group(
+			company=self.company,
+			customer=self.customer_2,
+			pending_only=1,
+		)
+		self.assertEqual([r["sales_order"] for r in scoped_all_res["data"]], [so_a.name])
+
+		denied_group_res = sales_items_api.get_sales_order_items_by_item_group(
+			item_group=child_b,
+			company=self.company,
+			customer=self.customer_2,
+			pending_only=1,
+		)
+		self.assertEqual(denied_group_res["data"], [])
+		self.assertEqual(denied_group_res["pagination"]["total_count"], 0)
