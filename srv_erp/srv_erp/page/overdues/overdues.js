@@ -1,4 +1,4 @@
-// OVERDUES_MANUAL_REGISTER_V22
+// OVERDUES_MANUAL_REGISTER_V23
 frappe.provide("srv_erp.overdues");
 
 frappe.pages["overdues"].on_page_load = function (wrapper) {
@@ -111,7 +111,7 @@ srv_erp.overdues.Page = class {
 			},
 			{
 				fieldname: "age",
-				label: __("Ageing"),
+				label: __("Ageing (since entry)"),
 				fieldtype: "Select",
 				options: ["Any age", ...this.buckets].join("\n"),
 				change: () => this.localChange(),
@@ -254,6 +254,9 @@ srv_erp.overdues.Page = class {
 	money(value) {
 		return format_currency(value, this.data.currency);
 	}
+	entryAge(row) {
+		return Math.max(0, (Date.parse(this.data.report_date) - Date.parse(row.posting_date)) / 86400000);
+	}
 	bucket(days) {
 		return days <= 30
 			? "1–30"
@@ -279,7 +282,7 @@ srv_erp.overdues.Page = class {
 						.toLocaleLowerCase()
 						.includes(query)) &&
 				(age === "Any age" ||
-					(row.overdue > 0 && this.bucket(row.days_overdue) === age)) &&
+					(row.outstanding > 0 && this.bucket(this.entryAge(row)) === age)) &&
 				row.outstanding >= minimum
 		);
 	}
@@ -341,25 +344,23 @@ srv_erp.overdues.Page = class {
 				)
 				.join("")
 		);
-		// Bucket amounts ignore the selected bucket, while retaining search/minimum.
+		// Group unpaid balances by entry age, retaining all filters except the selected bucket.
 		const selected = this.local.age.get_value();
 		const bucketRows = this.rows.filter(
-			(row) => row.overdue > 0 && this.matchesStatus(row) && this.matchesWithoutAge(row)
+			(row) => row.outstanding > 0 && this.matchesStatus(row) && this.matchesWithoutAge(row)
 		);
 		this.$ageing.html(
 			this.buckets
-				.map(
-					(bucket) =>
-						`<button type="button" class="overdues-age ${
-							selected === bucket ? "active" : ""
-						}" data-bucket="${bucket}" aria-pressed="${
-							selected === bucket
-						}"><span>${bucket} ${__("days")}</span><strong>${this.money(
-							bucketRows
-								.filter((row) => this.bucket(row.days_overdue) === bucket)
-								.reduce((sum, row) => sum + row.overdue, 0)
-						)}</strong></button>`
-				)
+				.map((bucket) => {
+					const entries = bucketRows.filter((row) => this.bucket(this.entryAge(row)) === bucket);
+					const remaining = entries.reduce((sum, row) => sum + row.outstanding, 0);
+					const pending = entries.reduce((sum, row) => sum + row.overdue, 0);
+					return `<button type="button" class="overdues-age ${
+						selected === bucket ? "active" : ""
+					}" data-bucket="${bucket}" aria-pressed="${selected === bucket}"><span>${bucket} ${__("days since entry")}</span>
+					<span class="overdues-age-label">${__("Remaining amount")}</span><strong>${this.money(remaining)}</strong>
+					<span class="overdues-age-label">${__("Overdue pending")}</span><strong>${this.money(pending)}</strong></button>`;
+				})
 				.join("")
 		);
 		const tags = Object.entries({
