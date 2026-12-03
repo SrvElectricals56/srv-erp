@@ -13,7 +13,8 @@
    "fieldname": "exp_name",
    "fieldtype": "Data",
    "in_list_view": 1,
-   "label": "Exp. Name"
+   "label": "Exp. Name",
+   "reqd": 1
   },
   {
    "fieldname": "exp_type",

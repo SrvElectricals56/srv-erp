@@ -3,15 +3,32 @@ import json
 import frappe
 
 
+ALERTS_SECTION_ID = "srv-home-section-alerts"
+ALERTS_SPACER_ID = "srv-home-spacer-alerts"
+
+HOME_ALERTS_SHORTCUTS = (
+	{
+		"label": "Low Balance",
+		"type": "DocType",
+		"link_to": "Safety Stock Alert",
+		"doc_view": "List",
+		"stats_filter": '{"status": "Open"}',
+		"color": "Orange",
+		"format": "{} Open",
+	},
+)
+
+LEGACY_ALERTS_SHORTCUTS = {"Notifications"}
+
 HOME_WORKSPACE_SHORTCUTS = (
 	
 	("Item", "DocType", "Item"),
 	("Customer", "DocType", "Customer"),
 	("Supplier", "DocType", "Supplier"),
-	("Sales Order", "DocType", "Sales Order"),
 	("Purchase Order", "DocType", "Purchase Order"),
 	("Stock Ledger", "Report", "Stock Ledger"),
 	("Stock Balance", "Report", "Stock Balance"),
+	("Item Cost Analysis", "Report", "Item Cost Analysis"),
 )
 
 HOME_WORKSPACE_REMOVED_SHORTCUTS = {
@@ -21,7 +38,123 @@ HOME_WORKSPACE_REMOVED_SHORTCUTS = {
 	"Purchase Invoice",
 	"Material Request",
 	"Stock Dashboard",
+	*LEGACY_ALERTS_SHORTCUTS,
 }
+
+
+def _find_alerts_section_index(content: list) -> int:
+	for index, block in enumerate(content):
+		if not isinstance(block, dict):
+			continue
+		if block.get("id") == "srv-home-section-2":
+			return index
+		if block.get("type") == "header" and "Vouchers" in str(block.get("data", {}).get("text", "")):
+			return index
+	return len(content)
+
+
+def _ensure_alerts_section(content: list) -> bool:
+	changed = False
+	alerts_labels = {entry["label"] for entry in HOME_ALERTS_SHORTCUTS}
+	vouchers_index = _find_alerts_section_index(content)
+
+	# Remove any prior placement of alert shortcuts outside the Alerts & Notifications section
+	# (for example, when Notifications lived inside the Master section).
+	section_idx = next(
+		(i for i, b in enumerate(content) if isinstance(b, dict) and b.get("id") == ALERTS_SECTION_ID),
+		None,
+	)
+	spacer_idx = next(
+		(i for i, b in enumerate(content) if isinstance(b, dict) and b.get("id") == ALERTS_SPACER_ID),
+		None,
+	)
+
+	cleaned = []
+	for index, block in enumerate(content):
+		is_alert_shortcut = (
+			isinstance(block, dict)
+			and block.get("type") == "shortcut"
+			and block.get("data", {}).get("shortcut_name") in alerts_labels
+		)
+		in_alerts_section = (
+			section_idx is not None
+			and spacer_idx is not None
+			and section_idx < index < spacer_idx
+		)
+		if is_alert_shortcut and not in_alerts_section:
+			changed = True
+			continue
+		cleaned.append(block)
+
+	if changed:
+		content[:] = cleaned
+		vouchers_index = _find_alerts_section_index(content)
+		section_idx = next(
+			(i for i, b in enumerate(content) if isinstance(b, dict) and b.get("id") == ALERTS_SECTION_ID),
+			None,
+		)
+
+	if section_idx is None:
+		content[vouchers_index:vouchers_index] = [
+			{
+				"id": ALERTS_SECTION_ID,
+				"type": "header",
+				"data": {"text": '<span class="h4"><b>Alerts &amp; Notifications</b></span>', "col": 12},
+			},
+			{
+				"id": ALERTS_SPACER_ID,
+				"type": "spacer",
+				"data": {"col": 12},
+			},
+		]
+		section_idx = vouchers_index
+		changed = True
+
+	existing_blocks = {
+		block.get("data", {}).get("shortcut_name")
+		for block in content
+		if isinstance(block, dict) and block.get("type") == "shortcut"
+	}
+	insert_at = section_idx + 1
+	for entry in HOME_ALERTS_SHORTCUTS:
+		label = entry["label"]
+		if label not in existing_blocks:
+			content.insert(
+				insert_at,
+				{
+					"id": f"srv-home-{frappe.scrub(label)}",
+					"type": "shortcut",
+					"data": {"shortcut_name": label, "col": 3},
+				},
+			)
+			insert_at += 1
+			changed = True
+
+	return changed
+
+
+def _upsert_workspace_shortcuts(workspace, content, entries, existing_rows, existing_blocks, insert_at):
+	changed = False
+	for entry in entries:
+		label = entry["label"]
+		if label not in existing_rows:
+			workspace.append("shortcuts", entry)
+			existing_rows.add(label)
+			changed = True
+
+		if label not in existing_blocks:
+			content.insert(
+				insert_at,
+				{
+					"id": f"srv-home-{frappe.scrub(label)}",
+					"type": "shortcut",
+					"data": {"shortcut_name": label, "col": 3},
+				},
+			)
+			insert_at += 1
+			existing_blocks.add(label)
+			changed = True
+	return changed, insert_at
 
 
 def ensure_home_workspace_shortcuts():
@@ -54,6 +187,15 @@ def ensure_home_workspace_shortcuts():
 		changed = True
 
 	existing_rows = {row.label for row in workspace.shortcuts}
+	for entry in HOME_ALERTS_SHORTCUTS:
+		if entry["label"] not in existing_rows:
+			workspace.append("shortcuts", entry)
+			existing_rows.add(entry["label"])
+			changed = True
+
+	if _ensure_alerts_section(content):
+		changed = True
+
 	existing_blocks = {
 		block.get("data", {}).get("shortcut_name")
 		for block in content
@@ -70,31 +212,19 @@ def ensure_home_workspace_shortcuts():
 		len(content),
 	)
 
-	for label, shortcut_type, link_to in HOME_WORKSPACE_SHORTCUTS:
-		if label not in existing_rows:
-			workspace.append(
-				"shortcuts",
-				{
-					"label": label,
-					"type": shortcut_type,
-					"link_to": link_to,
-				},
-			)
-			existing_rows.add(label)
-			changed = True
-
-		if label not in existing_blocks:
-			content.insert(
-				insert_at,
-				{
-					"id": f"srv-home-{frappe.scrub(label)}",
-					"type": "shortcut",
-					"data": {"shortcut_name": label, "col": 3},
-				},
-			)
-			insert_at += 1
-			existing_blocks.add(label)
-			changed = True
+	tx_entries = [
+		{"label": label, "type": shortcut_type, "link_to": link_to}
+		for label, shortcut_type, link_to in HOME_WORKSPACE_SHORTCUTS
+	]
+	tx_changed, _ = _upsert_workspace_shortcuts(
+		workspace,
+		content,
+		tx_entries,
+		existing_rows,
+		existing_blocks,
+		insert_at,
+	)
+	changed = changed or tx_changed
 
 	if not changed:
 		return

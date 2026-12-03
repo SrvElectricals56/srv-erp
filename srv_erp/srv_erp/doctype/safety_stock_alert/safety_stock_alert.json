@@ -1,0 +1,222 @@
+{
+ "actions": [],
+ "allow_rename": 0,
+ "autoname": "format:SSA-{#####}",
+ "creation": "2026-12-01 00:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "alert_key",
+  "notification_type",
+  "alert_date",
+  "checked_at",
+  "company",
+  "status",
+  "target_route",
+  "column_break_item",
+  "item_code",
+  "item_name",
+  "item_group",
+  "stock_uom",
+  "section_break_quantities",
+  "current_stock",
+  "safety_stock",
+  "column_break_quantities",
+  "shortage_qty",
+  "projected_qty",
+  "section_break_warehouses",
+  "warehouse_breakdown"
+ ],
+ "fields": [
+  {
+   "fieldname": "alert_key",
+   "fieldtype": "Data",
+   "hidden": 1,
+   "label": "Alert Key",
+   "read_only": 1,
+   "unique": 1
+  },
+  {
+   "default": "Low Safety Stock",
+   "fieldname": "notification_type",
+   "fieldtype": "Select",
+   "in_standard_filter": 1,
+   "label": "Notification Type",
+   "options": "Stock Empty Alarm\nLow Safety Stock",
+   "read_only": 1,
+   "reqd": 1
+  },
+  {
+   "fieldname": "alert_date",
+   "fieldtype": "Date",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Alert Date",
+   "read_only": 1,
+   "reqd": 1
+  },
+  {
+   "fieldname": "checked_at",
+   "fieldtype": "Datetime",
+   "label": "Checked At",
+   "read_only": 1,
+   "reqd": 1
+  },
+  {
+   "fieldname": "company",
+   "fieldtype": "Link",
+   "hidden": 1,
+   "label": "Company",
+   "options": "Company",
+   "read_only": 1
+  },
+  {
+   "default": "Open",
+   "fieldname": "status",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Status",
+   "options": "Open\nResolved",
+   "reqd": 1
+  },
+  {
+   "default": "/app/stock-entry",
+   "fieldname": "target_route",
+   "fieldtype": "Data",
+   "label": "Stock Entry Route",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_item",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "item_code",
+   "fieldtype": "Link",
+   "hidden": 1,
+   "label": "Item Code",
+   "options": "Item",
+   "read_only": 1,
+   "reqd": 1
+  },
+  {
+   "fetch_from": "item_code.item_name",
+   "fieldname": "item_name",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Item Name",
+   "read_only": 1
+  },
+  {
+   "fetch_from": "item_code.item_group",
+   "fieldname": "item_group",
+   "fieldtype": "Link",
+   "in_standard_filter": 1,
+   "label": "Item Group",
+   "options": "Item Group",
+   "read_only": 1
+  },
+  {
+   "fetch_from": "item_code.stock_uom",
+   "fieldname": "stock_uom",
+   "fieldtype": "Link",
+   "label": "Stock UOM",
+   "options": "UOM",
+   "read_only": 1
+  },
+  {
+   "fieldname": "section_break_quantities",
+   "fieldtype": "Section Break",
+   "label": "Stock Quantities"
+  },
+  {
+   "fieldname": "current_stock",
+   "fieldtype": "Float",
+   "in_list_view": 1,
+   "label": "Current Stock",
+   "read_only": 1,
+   "reqd": 1
+  },
+  {
+   "fieldname": "safety_stock",
+   "fieldtype": "Float",
+   "label": "Safety Stock",
+   "read_only": 1,
+   "reqd": 1
+  },
+  {
+   "fieldname": "column_break_quantities",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "shortage_qty",
+   "fieldtype": "Float",
+   "label": "Shortage Qty",
+   "read_only": 1
+  },
+  {
+   "fieldname": "projected_qty",
+   "fieldtype": "Float",
+   "label": "Projected Qty",
+   "read_only": 1
+  },
+  {
+   "fieldname": "section_break_warehouses",
+   "fieldtype": "Section Break",
+   "label": "Warehouse Breakdown"
+  },
+  {
+   "fieldname": "warehouse_breakdown",
+   "fieldtype": "Long Text",
+   "label": "Warehouse Breakdown",
+   "read_only": 1
+  }
+ ],
+ "links": [],
+ "modified": "2026-12-01 00:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Srv Erp",
+ "name": "Safety Stock Alert",
+ "naming_rule": "Expression",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "share": 1,
+   "write": 1
+  },
+  {
+   "create": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "Stock Manager",
+   "share": 1,
+   "write": 1
+  },
+  {
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "Stock User"
+  }
+ ],
+ "search_fields": "item_name,company,alert_date",
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "title_field": "item_name",
+ "track_changes": 0
+}
