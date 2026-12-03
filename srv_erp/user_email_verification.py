@@ -1,5 +1,7 @@
 """Require proof of email ownership before inserting a User."""
 
+from functools import partial
+
 import hashlib
 import secrets
 import time
@@ -28,13 +30,31 @@ def _digest(code):
 	return hashlib.sha256(code.encode()).hexdigest()
 
 
+def _email_exists(email):
+	return bool(frappe.db.exists("User", {"email": email}) or frappe.db.exists("User", email))
+
+
+def _require_available_email(email):
+	if _email_exists(email):
+		frappe.throw(_("This email already exists. Please enter a different email address."))
+
+
+@frappe.whitelist(methods=["POST"])
+def check_email_availability(email):
+	frappe.has_permission("User", "create", throw=True)
+	email = (email or "").strip().lower()
+	# Availability is checked while typing; incomplete input must not raise a dialog.
+	if not email or validate_email_address(email) != email:
+		return {"available": False, "invalid": True}
+	return {"available": not _email_exists(email)}
+
+
 @frappe.whitelist(methods=["POST"])
 def send_otp(email):
 	"""Only an authenticated user creator may request verification email."""
 	frappe.has_permission("User", "create", throw=True)
 	email = _email(email)
-	if frappe.db.exists("User", email):
-		frappe.throw(_("A User with this email already exists."))
+	_require_available_email(email)
 	cache = frappe.cache
 	key = _key(email)
 	with cache.lock(cache.make_key(key + ":lock"), timeout=30, blocking_timeout=5):
@@ -66,6 +86,7 @@ def validate_new_user(doc, method=None):
 	if doc.name in ("Administrator", "Guest"):
 		return
 	email = _email(doc.email)
+	_require_available_email(email)
 	code = str(doc.get("email_verification_otp") or "").strip()
 	doc.__dict__.pop("email_verification_otp", None)
 	_check_otp(email, code, consume=True)
@@ -74,7 +95,9 @@ def validate_new_user(doc, method=None):
 @frappe.whitelist(methods=["POST"])
 def verify_otp(email, code):
 	frappe.has_permission("User", "create", throw=True)
-	_check_otp(_email(email), str(code or "").strip(), consume=False)
+	email = _email(email)
+	_require_available_email(email)
+	_check_otp(email, str(code or "").strip(), consume=False)
 	return True
 
 
@@ -93,6 +116,16 @@ def _check_otp(email, code, consume):
 			cache.set_value(key, state, expires_in_sec=remaining)
 			frappe.throw(_("Incorrect email verification OTP."))
 		if consume:
+			# A later validation (for example password strength) can still fail.
+			# Consume only once the User transaction has committed successfully.
+			frappe.db.after_commit.add(partial(_consume_challenge, key, state["digest"], state["sent_at"]))
+
+
+def _consume_challenge(key, digest, sent_at):
+	cache = frappe.cache
+	with cache.lock(cache.make_key(key + ":lock"), timeout=10, blocking_timeout=5):
+		state = cache.get_value(key, expires=True)
+		if state and state["digest"] == digest and state["sent_at"] == sent_at:
 			cache.delete_key(key)
 
 

@@ -23,14 +23,14 @@
 				frm.fields_dict.custom_new_user_roles?.$wrapper.empty();
 				delete frm._new_user_roles_editor;
 			}
-			state = { doc: frm.doc, email: email_of(frm), code: "", verified: false };
+			state = { doc: frm.doc, email: email_of(frm), code: "", verified: false, available: false };
 			states.set(frm, state);
 			delete frm.doc.email_verification_otp;
 		}
 		render_roles(frm, state);
 		field.$wrapper.empty();
 		const box = $('<div class="form-group"></div>').appendTo(field.$wrapper);
-		$('<label class="control-label"></label>').text(__("Email OTP")).appendTo(box);
+		const label = $('<label class="control-label"></label>').text(__("Email OTP")).appendTo(box);
 		const input = $('<input type="text" class="form-control" inputmode="numeric" autocomplete="one-time-code" maxlength="6">')
 			.attr("placeholder", __("Enter the six-digit code"))
 			.val(state.code).appendTo(box);
@@ -38,10 +38,14 @@
 		const status = $('<div class="small text-muted mt-2"></div>').appendTo(box);
 		status.text(state.verified ? __("Verified. Select roles, then save.") : __("Send an OTP to verify this email before saving."));
 		function show_verification() {
+			label.toggle(!state.verified);
+			input.toggle(!state.verified);
+			send_button.toggle(!state.verified);
+			status.toggle(!state.verified);
 			verify_button.text(state.verified ? __("Verified") : __("Verify OTP"))
 				.toggleClass("btn-success", state.verified)
 				.toggleClass("btn-primary", !state.verified)
-				.prop("disabled", state.verified);
+				.prop("disabled", state.verified || !state.available);
 			status.toggleClass("text-success", state.verified)
 				.toggleClass("text-muted", !state.verified);
 		}
@@ -53,9 +57,9 @@
 			delete frm.doc.email_verification_otp;
 			status.text(__("Click Verify OTP to verify this code."));
 		});
-		$('<button type="button" class="btn btn-default btn-sm mr-2"></button>')
+		const send_button = $('<button type="button" class="btn btn-default btn-sm mr-2"></button>')
 			.text(__("Send / Resend OTP")).appendTo(actions).on("click", async function () {
-				if (!state.email) frappe.throw(__("Enter an email address first."));
+				if (!state.available) return;
 				$(this).prop("disabled", true);
 				try {
 					await frappe.call({ method: api + "send_otp", args: { email: state.email }, freeze: true });
@@ -67,10 +71,11 @@
 					input.val("");
 					delete frm.doc.email_verification_otp;
 					status.text(__("OTP sent. Check this email's inbox. The code expires in 10 minutes."));
-				} finally { $(this).prop("disabled", false); }
+				} finally { $(this).prop("disabled", !state.available); }
 			});
 		const verify_button = $('<button type="button" class="btn btn-primary btn-sm"></button>')
 			.text(__("Verify OTP")).appendTo(actions).on("click", async function () {
+				if (!state.available) return;
 				const code = input.val().trim();
 				if (!/^\d{6}$/.test(code)) frappe.throw(__("Enter a six-digit OTP."));
 				$(this).prop("disabled", true);
@@ -85,6 +90,48 @@
 				} finally { show_verification(); }
 			});
 		show_verification();
+		send_button.prop("disabled", true);
+		input.prop("disabled", true);
+		if (!state.email || !/^[^\s@<>;,]+@[^\s@<>;,]+\.[^\s@<>;,]+$/.test(state.email)) {
+			status.text(__("Enter a complete email address to continue."));
+			return;
+		}
+		status.text(__("Checking email availability..."));
+		frappe.call({
+			method: api + "check_email_availability",
+			args: { email: state.email },
+		}).then((result) => {
+			if (states.get(frm) !== state || email_of(frm) !== state.email || !$.contains(document, box[0])) return;
+			state.available = Boolean(result.message?.available);
+			send_button.prop("disabled", !state.available);
+			input.prop("disabled", !state.available);
+			show_verification();
+			status.toggleClass("text-danger", !state.available).text(state.available
+				? (state.verified ? __("Verified. Select roles, then save.") : __("Send an OTP to verify this email before saving."))
+				: (result.message?.invalid
+					? __("Enter a complete, valid email address to continue.")
+					: __("This email already exists. Please enter a different email address.")));
+			if (!state.available) {
+				state.verified = false;
+				state.code = "";
+				input.val("");
+				delete frm.doc.email_verification_otp;
+				render_roles(frm, state);
+				show_verification();
+				frm.fields_dict.email.$input?.trigger("focus");
+			}
+		}).catch(() => {
+			if (states.get(frm) === state && email_of(frm) === state.email && $.contains(document, box[0])) {
+				state.available = false;
+				state.verified = false;
+				delete frm.doc.email_verification_otp;
+				send_button.prop("disabled", true);
+				input.prop("disabled", true);
+				render_roles(frm, state);
+				show_verification();
+				status.text(__("Unable to check this email. Enter a valid email address and try again."));
+			}
+		});
 	}
 
 	frappe.ui.form.on("User", {
@@ -109,6 +156,15 @@
 			this.mandatory.splice(index + 1, 0, {
 				fieldname: "custom_email_verification", fieldtype: "HTML",
 			});
+			if (!this.mandatory.some((df) => df.fieldname === "new_password")) {
+				this.mandatory.push({
+					fieldname: "new_password",
+					fieldtype: "Password",
+					label: __("Password"),
+					description: __("Optional. Set a password for the new user."),
+				});
+			}
+			this.skip_redirect_on_error = true;
 		}
 		render_dialog() {
 			super.render_dialog();
