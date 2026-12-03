@@ -11,17 +11,15 @@ NOTIFICATION_TYPE_LOW = "Low Safety Stock"
 STOCK_ENTRY_ROUTE = "/app/stock-entry"
 
 
-def check_safety_stock_levels(company: str | None = None, item_code: str | None = None) -> dict:
-	"""Check active stock items whose company balance is <= safety_stock and persist alerts."""
+def check_safety_stock_levels(item_code: str | None = None) -> dict:
+	"""Check active stock items whose total balance is <= safety_stock and persist alerts."""
 	alert_date = nowdate()
 	checked_at = now_datetime()
-	companies = get_target_companies(company)
 	items = get_monitored_items(item_code)
 
 	summary = {
 		"alert_date": alert_date,
 		"checked_at": str(checked_at),
-		"companies_checked": companies,
 		"items_checked": len(items),
 		"alerts_created": 0,
 		"alerts_updated": 0,
@@ -30,63 +28,58 @@ def check_safety_stock_levels(company: str | None = None, item_code: str | None 
 		"alerts": [],
 	}
 
-	if companies and items:
+	if items:
 		recipients = get_alert_recipients()
-		item_codes = [item.name for item in items]
-		for comp in companies:
-			stock_by_item = get_company_stock_map(comp, item_codes)
-			for item in items:
-				stock = stock_by_item.get(
-					item.name,
-					{"actual_qty": 0.0, "projected_qty": 0.0, "warehouse_breakdown": "No stock bins"},
-				)
-				outcome, doc = upsert_safety_stock_alert(
-					alert_date=alert_date,
-					checked_at=checked_at,
-					company=comp,
-					item=item,
-					stock=stock,
-				)
-				if outcome == "created":
-					summary["alerts_created"] += 1
-					send_desk_notifications(doc, recipients)
-				elif outcome == "updated":
-					summary["alerts_updated"] += 1
-				elif outcome == "resolved":
-					summary["alerts_resolved"] += 1
+		stock_by_item = get_item_stock_map([item.name for item in items])
+		for item in items:
+			stock = stock_by_item.get(
+				item.name,
+				{"actual_qty": 0.0, "projected_qty": 0.0, "warehouse_breakdown": "No stock bins"},
+			)
+			outcome, doc = upsert_safety_stock_alert(
+				alert_date=alert_date,
+				checked_at=checked_at,
+				item=item,
+				stock=stock,
+			)
+			if outcome == "created":
+				summary["alerts_created"] += 1
+				send_desk_notifications(doc, recipients)
+			elif outcome == "updated":
+				summary["alerts_updated"] += 1
+			elif outcome == "resolved":
+				summary["alerts_resolved"] += 1
 
-				if doc and doc.status == "Open":
-					summary["alerts"].append(
-						{
-							"name": doc.name,
-							"notification_type": doc.notification_type,
-							"company": doc.company,
-							"item_code": doc.item_code,
-							"item_name": doc.item_name,
-							"stock_uom": doc.stock_uom,
-							"current_stock": doc.current_stock,
-							"projected_qty": doc.projected_qty,
-							"safety_stock": doc.safety_stock,
-							"shortage_qty": doc.shortage_qty,
-							"status": doc.status,
-							"target_route": doc.target_route,
-							"warehouse_breakdown": doc.warehouse_breakdown,
-						}
-					)
+			if doc and doc.status == "Open":
+				summary["alerts"].append(
+					{
+						"name": doc.name,
+						"notification_type": doc.notification_type,
+						"item_code": doc.item_code,
+						"item_name": doc.item_name,
+						"stock_uom": doc.stock_uom,
+						"current_stock": doc.current_stock,
+						"projected_qty": doc.projected_qty,
+						"safety_stock": doc.safety_stock,
+						"shortage_qty": doc.shortage_qty,
+						"status": doc.status,
+						"target_route": doc.target_route,
+						"warehouse_breakdown": doc.warehouse_breakdown,
+					}
+				)
 
 	summary["alerts_deleted"] = cleanup_expired_alerts(
 		cutoff_date=add_days(alert_date, -1),
-		company=company,
 		item_code=item_code,
 	)
 	return summary
 
 
 @frappe.whitelist()
-def trigger_safety_stock_check(company: str | None = None, item_code: str | None = None) -> dict:
+def trigger_safety_stock_check(item_code: str | None = None) -> dict:
 	"""Whitelisted API endpoint (for Postman/manual testing) to run the safety stock cron job."""
 	frappe.has_permission("Safety Stock Alert", "create", throw=True)
-	return check_safety_stock_levels(company=company or None, item_code=item_code or None)
+	return check_safety_stock_levels(item_code=item_code or None)
 
 
 def get_notification_type(current_stock: float) -> str:
@@ -123,11 +116,10 @@ def send_desk_notifications(alert_doc, recipients: list[str]) -> int:
 		flt(alert_doc.safety_stock),
 	)
 	email_content = _(
-		"Item {0} ({1}) in {2} has {3:g} {4} remaining against Safety Stock {5:g}. Open Stock Entry to replenish."
+		"Item {0} ({1}) has {2:g} {3} remaining against Safety Stock {4:g}. Open Stock Entry to replenish."
 	).format(
 		escape_html(alert_doc.item_code),
 		escape_html(alert_doc.item_name or alert_doc.item_code),
-		escape_html(alert_doc.company),
 		flt(alert_doc.current_stock),
 		escape_html(alert_doc.stock_uom or ""),
 		flt(alert_doc.safety_stock),
@@ -156,14 +148,6 @@ def send_desk_notifications(alert_doc, recipients: list[str]) -> int:
 	return sent
 
 
-def get_target_companies(company: str | None) -> list[str]:
-	if company:
-		if not frappe.db.exists("Company", company):
-			frappe.throw(_("Company {0} does not exist.").format(company))
-		return [company]
-	return frappe.get_all("Company", pluck="name", order_by="name")
-
-
 def get_monitored_items(item_code: str | None) -> list[frappe._dict]:
 	filters = {
 		"disabled": 0,
@@ -181,21 +165,20 @@ def get_monitored_items(item_code: str | None) -> list[frappe._dict]:
 	)
 
 
-def get_company_stock_map(company: str, item_codes: list[str]) -> dict[str, dict]:
-	bin_table = frappe.qb.DocType("Bin")
-	warehouse_table = frappe.qb.DocType("Warehouse")
+def get_item_stock_map(item_codes: list[str]) -> dict[str, dict]:
+	if not item_codes:
+		return {}
 
+	bin_table = frappe.qb.DocType("Bin")
 	rows = (
 		frappe.qb.from_(bin_table)
-		.inner_join(warehouse_table)
-		.on(warehouse_table.name == bin_table.warehouse)
 		.select(
 			bin_table.item_code,
 			bin_table.warehouse,
 			bin_table.actual_qty,
 			bin_table.projected_qty,
 		)
-		.where((warehouse_table.company == company) & (bin_table.item_code.isin(item_codes)))
+		.where(bin_table.item_code.isin(item_codes))
 		.orderby(bin_table.warehouse)
 		.run(as_dict=True)
 	)
@@ -221,7 +204,6 @@ def upsert_safety_stock_alert(
 	*,
 	alert_date,
 	checked_at,
-	company: str,
 	item: frappe._dict,
 	stock: dict,
 ):
@@ -229,7 +211,7 @@ def upsert_safety_stock_alert(
 	projected_qty = flt(stock["projected_qty"])
 	safety_stock = flt(item.safety_stock)
 	is_low = current_stock <= safety_stock
-	alert_key = f"{alert_date}:{company}:{item.name}"
+	alert_key = f"{alert_date}:{item.name}"
 	existing_name = frappe.db.get_value("Safety Stock Alert", {"alert_key": alert_key}, "name")
 
 	if not is_low and not existing_name:
@@ -261,7 +243,6 @@ def upsert_safety_stock_alert(
 			"alert_key": alert_key,
 			"notification_type": notification_type,
 			"alert_date": alert_date,
-			"company": company,
 			"item_code": item.name,
 			"item_name": item.item_name,
 			"item_group": item.item_group,
@@ -275,13 +256,10 @@ def upsert_safety_stock_alert(
 
 def cleanup_expired_alerts(
 	cutoff_date: str,
-	company: str | None = None,
 	item_code: str | None = None,
 ) -> int:
 	"""Delete alerts older than yesterday (48-hour window: today + yesterday kept)."""
 	filters: dict = {"alert_date": ("<", cutoff_date)}
-	if company:
-		filters["company"] = company
 	if item_code:
 		filters["item_code"] = item_code
 
