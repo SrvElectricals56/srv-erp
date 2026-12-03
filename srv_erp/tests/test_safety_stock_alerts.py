@@ -150,11 +150,10 @@ class TestSafetyStockAlerts(FrappeTestCase):
 		old_doc = frappe.get_doc(
 			{
 				"doctype": "Safety Stock Alert",
-				"alert_key": f"{two_days_ago}:{self.company}:{self.item_code}",
+				"alert_key": f"{two_days_ago}:{self.item_code}",
 				"notification_type": NOTIFICATION_TYPE_EMPTY,
 				"alert_date": two_days_ago,
 				"checked_at": f"{two_days_ago} 00:00:00",
-				"company": self.company,
 				"status": "Open",
 				"item_code": self.item_code,
 				"current_stock": 0,
@@ -165,11 +164,10 @@ class TestSafetyStockAlerts(FrappeTestCase):
 		yesterday_doc = frappe.get_doc(
 			{
 				"doctype": "Safety Stock Alert",
-				"alert_key": f"{yesterday}:{self.company}:{self.item_code}",
+				"alert_key": f"{yesterday}:{self.item_code}",
 				"notification_type": NOTIFICATION_TYPE_EMPTY,
 				"alert_date": yesterday,
 				"checked_at": f"{yesterday} 00:00:00",
-				"company": self.company,
 				"status": "Open",
 				"item_code": self.item_code,
 				"current_stock": 0,
@@ -177,14 +175,14 @@ class TestSafetyStockAlerts(FrappeTestCase):
 			}
 		).insert(ignore_permissions=True)
 
-		summary = check_safety_stock_levels(company=self.company, item_code=self.item_code)
+		summary = check_safety_stock_levels(item_code=self.item_code)
 		self.assertEqual(summary["alerts_deleted"], 1)
 		self.assertFalse(frappe.db.exists("Safety Stock Alert", old_doc.name))
 		self.assertTrue(frappe.db.exists("Safety Stock Alert", yesterday_doc.name))
 		self.assertTrue(
 			frappe.db.exists(
 				"Safety Stock Alert",
-				{"alert_key": f"{today}:{self.company}:{self.item_code}"},
+				{"alert_key": f"{today}:{self.item_code}"},
 			)
 		)
 
@@ -218,12 +216,12 @@ class TestSafetyStockAlerts(FrappeTestCase):
 		self.assertEqual(frappe.db.get_value("Item", variant.name, "safety_stock"), 25)
 		self.assertEqual(frappe.db.get_value("Item", variant.name, "is_sales_item"), 0)
 
-		result = check_safety_stock_levels(company=self.company, item_code=variant.name)
+		result = check_safety_stock_levels(item_code=variant.name)
 		self.assertEqual(result["alerts_created"], 1)
 		self.assertEqual(result["alerts"][0]["item_code"], variant.name)
 		self.assertEqual(result["alerts"][0]["notification_type"], NOTIFICATION_TYPE_EMPTY)
 		self.assertEqual(result["alerts"][0]["safety_stock"], 25.0)
-		template_check = check_safety_stock_levels(company=self.company, item_code=template.name)
+		template_check = check_safety_stock_levels(item_code=template.name)
 		self.assertEqual(template_check["items_checked"], 0)
 
 	def test_alert_created_updated_and_resolved_in_db(self):
@@ -235,7 +233,7 @@ class TestSafetyStockAlerts(FrappeTestCase):
 			},
 		)
 
-		first_run = check_safety_stock_levels(company=self.company, item_code=self.item_code)
+		first_run = check_safety_stock_levels(item_code=self.item_code)
 		self.assertEqual(first_run["alerts_created"], 1)
 		self.assertEqual(first_run["alerts_updated"], 0)
 		self.assertEqual(len(first_run["alerts"]), 1)
@@ -266,7 +264,7 @@ class TestSafetyStockAlerts(FrappeTestCase):
 			basic_rate=10,
 			company=self.company,
 		)
-		second_run = check_safety_stock_levels(company=self.company, item_code=self.item_code)
+		second_run = check_safety_stock_levels(item_code=self.item_code)
 		self.assertEqual(second_run["alerts_created"], 0)
 		self.assertEqual(second_run["alerts_updated"], 1)
 		alert_doc.reload()
@@ -283,7 +281,7 @@ class TestSafetyStockAlerts(FrappeTestCase):
 			basic_rate=10,
 			company=self.company,
 		)
-		third_run = check_safety_stock_levels(company=self.company, item_code=self.item_code)
+		third_run = check_safety_stock_levels(item_code=self.item_code)
 		self.assertEqual(third_run["alerts_resolved"], 1)
 		self.assertEqual(third_run["alerts"], [])
 		alert_doc.reload()
@@ -296,10 +294,10 @@ class TestSafetyStockAlerts(FrappeTestCase):
 
 		frappe.set_user("Guest")
 		with self.assertRaises(frappe.PermissionError):
-			trigger_safety_stock_check(company=self.company, item_code=self.item_code)
+			trigger_safety_stock_check(item_code=self.item_code)
 
 		frappe.set_user("Administrator")
-		result = trigger_safety_stock_check(company=self.company, item_code=self.item_code)
+		result = trigger_safety_stock_check(item_code=self.item_code)
 		self.assertEqual(result["alerts_created"], 1)
 		self.assertEqual(result["alerts"][0]["item_code"], self.item_code)
 		self.assertEqual(result["alerts"][0]["notification_type"], NOTIFICATION_TYPE_EMPTY)
