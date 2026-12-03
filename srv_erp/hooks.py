@@ -180,7 +180,10 @@ doctype_list_js = {
 # ------------
 
 # before_install = "srv_erp.install.before_install"
-after_install = "srv_erp.install.after_install"
+after_install = [
+	"srv_erp.install.after_install",
+	"srv_erp.user_email_verification.setup_email_verification",
+]
 before_migrate = "srv_erp.install.before_migrate"
 after_migrate = ["srv_erp.install.after_migrate"]
 
@@ -522,3 +525,8 @@ doc_events["User"] = {
 
 # Scope login landing and Desk home to Sales Person users only.
 after_request = ["srv_erp.smart_dsr.home.login_home"]
+# Verify ownership of the email before a new User is inserted.
+app_include_js.append("/assets/srv_erp/js/user_email_verification.js?v=20261203-user-audit-1")
+doc_events["User"]["before_insert"] = "srv_erp.user_email_verification.validate_new_user"
+
+after_migrate.append("srv_erp.user_email_verification.setup_email_verification")
