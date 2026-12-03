@@ -22,6 +22,30 @@
 		["reports", "Reports"],
 		["audit", "Audit Logs"],
 	];
+	const hiddenVehicleFields = new Set([
+		"fuel_type",
+		"fuel_rate",
+		"vehicle_type",
+		"make",
+		"model",
+		"insurance_number",
+		"puc_number",
+		"rc_number",
+		"fastag_details",
+		"insurance_available",
+		"puc_available",
+		"rc_available",
+		"fastag_available",
+		"insurance_expiry",
+		"puc_expiry",
+		"rc_expiry",
+		"confirmed_insurance",
+		"confirmed_puc",
+		"confirmed_rc",
+		"confirmed_fastag",
+		"documents_confirmed_at",
+		"documents_confirmed_by",
+	]);
 	const columns = {
 		overview: [
 			"employee_name",
@@ -40,17 +64,7 @@
 			"closing_balance",
 			"duty_status",
 		],
-		vehicles: [
-			"allocated_to_name",
-			"registration_number",
-			"fuel_type",
-			"fastag_available",
-			"insurance_expiry",
-			"puc_expiry",
-			"rc_expiry",
-			"status",
-			"added_by_name",
-		],
+		vehicles: ["allocated_to_name", "registration_number", "status", "added_by_name"],
 		duties: [
 			"account",
 			"work_date",
@@ -155,7 +169,7 @@
 	const esc = (v) =>
 		String(v ?? "").replace(
 			/[&<>"']/g,
-			(c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])
+			(c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c],
 		);
 	const title = (v) =>
 		({
@@ -197,11 +211,11 @@
 			confirmed_rc: "RC",
 			confirmed_fastag: "FASTag",
 			confirmed_insurance: "Insurance",
-		}[v] ||
+		})[v] ||
 		v
 			.replace(/_(seconds|minutes|hours)$/, "")
 			.replace(/_/g, " ")
-			.replace(/\b\w/g, (c) => c.toUpperCase()));
+			.replace(/\b\w/g, (c) => c.toUpperCase());
 	function shortDate(value) {
 		if (!value) return "—";
 		const day = String(value).match(/^(\d{4})-(\d{2})-(\d{2})$/);
@@ -227,7 +241,7 @@
 					hour: "2-digit",
 					minute: "2-digit",
 					hour12: true,
-			  })}`;
+				})}`;
 	};
 	const isDateField = (key) =>
 		/(?:_date|_expiry|_at)$/.test(key) ||
@@ -259,19 +273,19 @@
 	function dateControl(label, name, value, attrs) {
 		const iso = value ? String(value).slice(0, 10) : "";
 		return `<label>${esc(label)}<div class="admin-date-control" data-admin-date="${esc(
-			name
+			name,
 		)}"><input type="hidden" name="${esc(name)}" data-date-value value="${esc(
-			iso
+			iso,
 		)}"><input type="text" data-date-display="${esc(name)}" aria-label="${esc(
-			label
+			label,
 		)}" value="${
 			iso ? esc(shortDate(iso)) : ""
 		}" placeholder="DD-MM-YY" maxlength="10" inputmode="numeric" autocomplete="off" ${
 			/\brequired\b/.test(attrs) ? "required" : ""
 		}><button type="button" data-date-open aria-label="Choose ${esc(
-			label
+			label,
 		)}"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 11h18"/></svg></button><input type="date" data-date-native value="${esc(
-			iso
+			iso,
 		)}" tabindex="-1" aria-hidden="true"></div></label>`;
 	}
 	function bindDateInputs(container) {
@@ -332,7 +346,7 @@
 	const isDuration = (key) => /_(seconds|minutes|hours)$/.test(key);
 	const durationValue = (key, value) =>
 		duration(
-			Number(value) * (key.endsWith("_hours") ? 3600 : key.endsWith("_minutes") ? 60 : 1)
+			Number(value) * (key.endsWith("_hours") ? 3600 : key.endsWith("_minutes") ? 60 : 1),
 		);
 	const money = (v) =>
 		v == null
@@ -340,7 +354,7 @@
 			: new Intl.NumberFormat("en-IN", {
 					style: "currency",
 					currency: s.profile?.currency || "INR",
-			  }).format(Number(v || 0));
+				}).format(Number(v || 0));
 	const btn = (text, action, extra = "") =>
 		`<button type="button" data-action="${action}" ${extra}>${text}</button>`;
 	const input = (label, name, value = "", attrs = "") => {
@@ -360,8 +374,8 @@
 						}>${esc(
 							user.full_name && user.full_name !== user.name
 								? `${user.full_name} (${user.name})`
-								: user.name
-						)}</option>`
+								: user.name,
+						)}</option>`,
 				)
 				.join("")}</select></label>`;
 		}
@@ -372,7 +386,7 @@
 			.map((item) => {
 				const [v, l] = Array.isArray(item) ? item : [item, item];
 				return `<option value="${esc(v)}" ${v === value ? "selected" : ""}>${esc(
-					l
+					l,
 				)}</option>`;
 			})
 			.join("")}</select></label>`;
@@ -428,7 +442,7 @@
 					: "Saved."
 			} Audit record ${result.audit}${
 				result.transaction ? " · Transaction " + result.transaction : ""
-			}`
+			}`,
 		);
 	}
 	function dataset() {
@@ -444,7 +458,7 @@
 					? api("visit_dealer_options", {
 							account: s.filters.account || null,
 							dataset: kind,
-					  })
+						})
 					: Promise.resolve([]),
 			]);
 			s.result = result;
@@ -460,7 +474,7 @@
 					api("visit_dealer_options", {
 						account: s.filters.account || null,
 						dataset: s.page,
-					})
+					}),
 				);
 			const results = await Promise.all(jobs);
 			s.result = results[0];
@@ -478,9 +492,9 @@
 			}${v.mobile_no ? `<small>Phone: ${esc(v.mobile_no)}</small>` : ""}</div>`;
 		if (key === "collection_details")
 			return `<div class="ledger-collection"><strong>${esc(
-				v.payment_method || "Collection"
+				v.payment_method || "Collection",
 			)} · ${esc(money(v.amount))}</strong><small>${esc(
-				date(v.collected_at)
+				date(v.collected_at),
 			)}</small><small>Collection: ${esc(v.collection)}</small>${
 				v.transaction_reference
 					? `<small>Reference: ${esc(v.transaction_reference)}</small>`
@@ -490,9 +504,9 @@
 		if (isDuration(key)) return esc(durationValue(key, v));
 		if (key === "photo")
 			return `<a href="${esc(
-				v
+				v,
 			)}" target="_blank" rel="noopener"><img class="thumbnail" src="${esc(
-				v
+				v,
 			)}" alt="Private shop evidence"></a>`;
 		if (
 			[
@@ -538,7 +552,7 @@
 					["creation", "modified", "posting_time"].includes(key) ||
 					/\d[T ]\d{2}:\d{2}/.test(String(v))
 					? date(v)
-					: shortDate(v)
+					: shortDate(v),
 			);
 		if (typeof v === "object")
 			return `<span class="cell-text">${esc(JSON.stringify(v))}</span>`;
@@ -547,7 +561,7 @@
 	function userProfileLink(user) {
 		if (!(s.profile.can_edit_user_profiles ?? s.profile.can_manage_users)) return "";
 		return `<a class="btn btn-default btn-sm user-profile-link" href="/app/user/${encodeURIComponent(
-			user
+			user,
 		)}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m16 3 5 5-12 12-6 1 1-6Z M14 5l5 5"/></svg><span>Edit User Profile</span></a>`;
 	}
 	function ledgerDate(value) {
@@ -560,7 +574,7 @@
 				hour: "2-digit",
 				minute: "2-digit",
 				hour12: true,
-			})
+			}),
 		)} IST</small></time>`;
 	}
 	function cashLedgerTable(rows, actions = true) {
@@ -583,28 +597,28 @@
 				.map(
 					(row) =>
 						`<tr data-ledger-entry><td>${ledgerDate(
-							row.posting_time
+							row.posting_time,
 						)}</td><td><span class="ledger-movement">${esc(
-							movement[row.transaction_type] || row.transaction_type
+							movement[row.transaction_type] || row.transaction_type,
 						)}</span></td><td class="ledger-amount ${
 							Number(row.amount) < 0 ? "ledger-debit" : ""
 						}">${esc(money(row.amount))}</td><td>${value(
 							"dealer_details",
-							row.dealer_details
+							row.dealer_details,
 						)}</td><td>${value(
 							"collection_details",
-							row.collection_details
+							row.collection_details,
 						)}</td><td class="ledger-remarks"><span class="ledger-remarks-text" title="${esc(
-							row.remarks || ""
+							row.remarks || "",
 						)}">${esc(row.remarks || "—")}</span></td>${
 							actions
 								? `<td>${btn(
 										"View Details",
 										"detail",
-										`data-name="${esc(row.name)}" data-dataset="ledger"`
-								  )}</td>`
+										`data-name="${esc(row.name)}" data-dataset="ledger"`,
+									)}</td>`
 								: ""
-						}</tr>`
+						}</tr>`,
 				)
 				.join("") ||
 			`<tr><td colspan="${
@@ -619,31 +633,31 @@
 				.map(
 					(row) =>
 						`<tr><td><div class="duty-cell"><strong>${esc(
-							shortDate(row.work_date)
+							shortDate(row.work_date),
 						)}</strong><small>${esc(
-							row.name
+							row.name,
 						)}</small></div></td><td><div class="duty-cell"><strong>${esc(
-							row.salesperson_name || row.account || "—"
+							row.salesperson_name || row.account || "—",
 						)}</strong>${
 							row.salesperson_name && row.salesperson_name !== row.account
 								? `<small>${esc(row.account)}</small>`
 								: ""
 						}</div></td><td><span class="duty-status" data-status="${esc(
-							row.status
+							row.status,
 						)}">${esc(labels[row.status] || row.status || "—")}</span>${
 							Number(row.no_visit_duty)
 								? '<small class="duty-excluded">No visits · excluded</small>'
 								: ""
 						}</td><td>${esc(
-							row.vehicle_number || "—"
+							row.vehicle_number || "—",
 						)}</td><td><div class="duty-cell"><span>Start: ${esc(
-							date(row.started_at)
+							date(row.started_at),
 						)}</span><span>End: ${
 							row.ended_at
 								? esc(date(row.ended_at))
 								: row.status === "Active"
-								? "In progress"
-								: "—"
+									? "In progress"
+									: "—"
 						}</span><small>${
 							row.duty_minutes == null
 								? "—"
@@ -654,17 +668,17 @@
 								: esc(
 										Number(row.verified_km).toLocaleString("en-IN", {
 											maximumFractionDigits: 2,
-										})
-								  )
+										}),
+									)
 						}</td><td class="duty-numeric">${esc(
-							money(row.closing_balance)
+							money(row.closing_balance),
 						)}</td><td>${btn(
 							"View",
 							"detail",
 							`data-name="${esc(
-								row.name
-							)}" data-dataset="duties" aria-label="View Details"`
-						)}</td></tr>`
+								row.name,
+							)}" data-dataset="duties" aria-label="View Details"`,
+						)}</td></tr>`,
 				)
 				.join("") ||
 			'<tr><td colspan="8" class="empty">No duty records match these filters.</td></tr>'
@@ -687,10 +701,10 @@
 										"detail",
 										`data-name="${esc(r.name)}" data-dataset="${
 											kind === "overview" ? "people" : kind
-										}"`
-								  )}</td>`
+										}"`,
+									)}</td>`
 								: ""
-						}</tr>`
+						}</tr>`,
 				)
 				.join("") ||
 			`<tr><td colspan="${
@@ -723,8 +737,8 @@
 							"cash_expenses",
 						].includes(k)
 							? money(s.metrics[k])
-							: s.metrics[k] ?? 0
-					}</strong></section>`
+							: (s.metrics[k] ?? 0)
+					}</strong></section>`,
 			)
 			.join("")}</div>`;
 	}
@@ -743,7 +757,7 @@
 					Expenses: "expenses",
 					"Cash Balances": "balances",
 					"GPS Exceptions": "gps",
-			  }[s.report] || "duties"
+				}[s.report] || "duties"
 			: dataset();
 	}
 	function filterKey() {
@@ -764,9 +778,9 @@
 	function dealerPicker(selected = "") {
 		const row = s.visitDealers.find((row) => row.name === selected);
 		return `<label class="dealer-picker">Dealer<input type="hidden" name="customer" value="${esc(
-			selected
+			selected,
 		)}"><div class="dealer-input-wrap"><input type="text" data-dealer-search role="combobox" aria-label="Dealer" aria-autocomplete="list" aria-haspopup="listbox" aria-expanded="false" aria-controls="dealer-search-results" autocomplete="off" placeholder="Search dealer name…" value="${esc(
-			row?.customer_name || selected
+			row?.customer_name || selected,
 		)}"><button type="button" data-clear-dealer class="dealer-clear" aria-label="Clear dealer selection" ${
 			selected ? "" : "hidden"
 		}>×</button><span class="dealer-chevron" aria-hidden="true">⌄</span></div><div id="dealer-search-results" class="dealer-results" role="listbox" aria-label="Dealer options" hidden></div></label>`;
@@ -792,7 +806,7 @@
 		const highlight = (index) => {
 			active = index;
 			list.querySelectorAll('[role="option"]').forEach((el, i) =>
-				el.classList.toggle("is-highlighted", i === active)
+				el.classList.toggle("is-highlighted", i === active),
 			);
 			const option = list.querySelectorAll('[role="option"]')[active];
 			if (option) {
@@ -804,7 +818,7 @@
 			if (field.disabled) return;
 			const query = selected.value ? "" : field.value.trim().toLocaleLowerCase();
 			visible = rows.filter((row) =>
-				`${row.customer_name || row.name} ${row.name}`.toLocaleLowerCase().includes(query)
+				`${row.customer_name || row.name} ${row.name}`.toLocaleLowerCase().includes(query),
 			);
 			if (!query) visible.unshift({ name: "", customer_name: "All dealers" });
 			list.innerHTML = visible.length
@@ -814,19 +828,19 @@
 								`<div id="dealer-option-${i}" class="dealer-option" role="option" aria-selected="${
 									row.name === selected.value
 								}" data-option-index="${i}"><strong>${esc(
-									row.customer_name || row.name
+									row.customer_name || row.name,
 								)}</strong>${
 									row.name && row.name !== row.customer_name
 										? `<small>${esc(row.name)}</small>`
 										: ""
-								}</div>`
+								}</div>`,
 						)
 						.join("")
 				: '<div class="dealer-no-results" role="status">No matching dealers found.</div>';
 			list.style.maxHeight =
 				Math.max(
 					100,
-					Math.min(280, innerHeight - field.getBoundingClientRect().bottom - 16)
+					Math.min(280, innerHeight - field.getBoundingClientRect().bottom - 16),
 				) + "px";
 			list.hidden = false;
 			active = -1;
@@ -869,8 +883,8 @@
 								? 0
 								: visible.length - 1
 							: event.key === "ArrowDown"
-							? (active + 1) % visible.length
-							: (active - 1 + visible.length) % visible.length
+								? (active + 1) % visible.length
+								: (active - 1 + visible.length) % visible.length,
 					);
 			} else if (event.key === "Enter" && !list.hidden && visible.length) {
 				event.preventDefault();
@@ -896,7 +910,7 @@
 			(event) => {
 				if (!wrapper.contains(event.target)) close();
 			},
-			{ signal: controller.signal }
+			{ signal: controller.signal },
 		);
 		return {
 			destroy: () => controller.abort(),
@@ -924,8 +938,8 @@
 						"Report",
 						"report",
 						reports,
-						s.report
-				  )}<p class="hint">Choose a section, then apply its filters. Export includes all matching records.</p></div>`
+						s.report,
+					)}<p class="hint">Choose a section, then apply its filters. Export includes all matching records.</p></div>`
 				: "") + sectionFilterControls()
 		);
 	}
@@ -966,12 +980,12 @@
 				"To Date",
 				"to_date",
 				f.to_date || "",
-				'type="date"'
+				'type="date"',
 			)}<label class="dsr-checkbox-option"><input type="checkbox" name="all_dates" ${
 				f.all_dates ? "checked" : ""
 			}><span>All dates</span></label><div class="filter-actions"><button type="submit" class="primary">Apply Filters</button>${btn(
 				"Clear Filters",
-				"clear-filters"
+				"clear-filters",
 			)}</div>`;
 		if (kind === "collections" && !period)
 			return rowsWithDates(
@@ -979,18 +993,18 @@
 					"Search",
 					"search",
 					f.search || "",
-					'type="search" placeholder="Collection ID, dealer or reference"'
+					'type="search" placeholder="Collection ID, dealer or reference"',
 				)}${input(
 					"Salesperson",
 					"account",
 					f.account || "",
-					'list="dsr-users"'
+					'list="dsr-users"',
 				)}${dealerPicker(f.customer || "")}${select(
 					"Payment Method",
 					"payment_method",
 					[["", "All payment methods"], "Cash", "UPI", "Bank Transfer", "Cheque"],
-					f.payment_method || ""
-				)}`
+					f.payment_method || "",
+				)}`,
 			);
 		if (kind === "expenses" && !period)
 			return rowsWithDates(
@@ -998,12 +1012,12 @@
 					"Search",
 					"search",
 					f.search || "",
-					'type="search" placeholder="Expense ID, category or remarks"'
+					'type="search" placeholder="Expense ID, category or remarks"',
 				)}${input("Salesperson", "account", f.account || "", 'list="dsr-users"')}${select(
 					"Status",
 					"status",
 					[["", "All statuses"], ...options.expenses],
-					f.status || ""
+					f.status || "",
 				)}${select(
 					"Category",
 					"category",
@@ -1021,84 +1035,84 @@
 						"Dinner",
 						"Night Stay",
 					],
-					f.category || ""
-				)}`
+					f.category || "",
+				)}`,
 			);
 		if (kind === "visits" && !period)
 			return `${input(
 				"Search",
 				"search",
 				f.search || "",
-				'type="search" placeholder="Visit ID, dealer or salesperson email"'
+				'type="search" placeholder="Visit ID, dealer or salesperson email"',
 			)}${input(
 				"Salesperson",
 				"account",
 				f.account || "",
-				'list="dsr-users"'
+				'list="dsr-users"',
 			)}${dealerPicker(f.customer || "")}${select(
 				"Status",
 				"status",
 				[["", "All statuses"], ...options.visits],
-				f.status || ""
+				f.status || "",
 			)}${input("From Date", "from_date", f.from_date || "", 'type="date"')}${input(
 				"To Date",
 				"to_date",
 				f.to_date || "",
-				'type="date"'
+				'type="date"',
 			)}<label class="dsr-checkbox-option"><input type="checkbox" name="all_dates" ${
 				f.all_dates ? "checked" : ""
 			}><span>All dates</span></label><div class="filter-actions"><button type="submit" class="primary">Apply Filters</button>${btn(
 				"Clear Filters",
-				"clear-filters"
+				"clear-filters",
 			)}</div>`;
 		if (kind === "dsrs" && !period)
 			return `${input(
 				"Search",
 				"search",
 				f.search || "",
-				'type="search" placeholder="Search DSR records"'
+				'type="search" placeholder="Search DSR records"',
 			)}${input("Salesperson", "account", f.account || "", 'list="dsr-users"')}${select(
 				"Status",
 				"status",
 				[["", "All statuses"], ...options.dsrs],
-				f.status || ""
+				f.status || "",
 			)}<label class="dsr-checkbox-option"><input type="checkbox" name="all_dates" ${
 				f.all_dates ? "checked" : ""
 			}><span>All dates</span></label>${input(
 				"From Date",
 				"from_date",
 				f.from_date || "",
-				'type="date"'
+				'type="date"',
 			)}${input(
 				"To Date",
 				"to_date",
 				f.to_date || "",
-				'type="date"'
+				'type="date"',
 			)}<div class="filter-actions"><button type="submit" class="primary">Apply Filters</button>${btn(
 				"Clear Filters",
-				"clear-filters"
+				"clear-filters",
 			)}</div>`;
 		if (kind === "duties" && !period)
 			return `${input(
 				"Search Duty Records",
 				"search",
 				f.search || "",
-				'type="search" placeholder="Duty ID, email or vehicle number"'
+				'type="search" placeholder="Duty ID, email or vehicle number"',
 			)}${input("Salesperson", "account", f.account || "", 'list="dsr-users"')}${select(
 				"Status",
 				"status",
 				[["", "All statuses"], ...options.duties],
-				f.status || ""
+				f.status || "",
 			)}${input("From Date", "from_date", f.from_date || "", 'type="date"')}${input(
 				"To Date",
 				"to_date",
 				f.to_date || "",
-				'type="date"'
+				'type="date"',
 			)}<label class="dsr-checkbox-option"><input type="checkbox" name="all_dates" ${
 				f.all_dates ? "checked" : ""
 			}><span>All dates</span></label><div class="filter-actions"><button type="submit" class="primary">Apply Filters</button>${btn(
 				"Clear Filters",
-				"clear-filters"
+				"clear-filters",
 			)}</div>`;
 
 		let html = "";
@@ -1106,13 +1120,13 @@
 			"Search",
 			"search",
 			f.search || "",
-			`type="search" placeholder="${searches[kind] || "Search records"}"`
+			`type="search" placeholder="${searches[kind] || "Search records"}"`,
 		);
 		html += input(
 			kind === "vehicles" ? "Allocated Salesperson" : "Salesperson",
 			"account",
 			f.account || "",
-			'list="dsr-users" placeholder="All salespersons"'
+			'list="dsr-users" placeholder="All salespersons"',
 		);
 		if (kind === "balances")
 			html += input("Balance as of", "balance_as_of", f.balance_as_of || "", 'type="date"');
@@ -1120,7 +1134,7 @@
 			html += period
 				? input("Period ending", "to_date", f.to_date || s.profile.today, 'type="date"')
 				: input("From Date", "from_date", f.from_date || "", 'type="date"') +
-				  input("To Date", "to_date", f.to_date || "", 'type="date"');
+					input("To Date", "to_date", f.to_date || "", 'type="date"');
 			if (!period)
 				html += `<label class="dsr-checkbox-option"><input type="checkbox" name="all_dates" ${
 					f.all_dates ? "checked" : ""
@@ -1135,7 +1149,7 @@
 				"Visit Number",
 				"visit_number",
 				f.visit_number || "",
-				'type="number" min="1"'
+				'type="number" min="1"',
 			);
 		if (options[kind]) html += choice("Status", "status", options[kind]);
 		if (kind === "people" && s.page !== "overview")
@@ -1162,20 +1176,18 @@
 				"Dinner",
 				"Night Stay",
 			]);
-		if (kind === "vehicles")
-			html += choice("Fuel Type", "fuel_type", ["Petrol", "Diesel", "CNG"]);
 		if (kind === "audit")
 			html += input(
 				"Record Type",
 				"record_type",
 				f.record_type || "",
-				'placeholder="Document type"'
+				'placeholder="Document type"',
 			);
 		return (
 			html +
 			`<div class="filter-actions"><button type="submit" class="primary">Apply Filters</button>${btn(
 				"Clear Filters",
-				"clear-filters"
+				"clear-filters",
 			)}</div>`
 		);
 	}
@@ -1197,12 +1209,12 @@
 		root.innerHTML = `<aside class="admin-sidebar"><a href="/app/smart-dsr/admin" target="_top" class="admin-brand"><b>SRV</b><span>SRV Electricals<small>Smart DSR Control Panel</small></span></a><nav>${nav
 			.map(
 				([id, label]) =>
-					`<a class="${s.page === id ? "active" : ""}" href="#${id}">${label}</a>`
+					`<a class="${s.page === id ? "active" : ""}" href="#${id}">${label}</a>`,
 			)
 			.join(
-				""
+				"",
 			)}</nav><a class="back-link" href="/app/home" target="_top">← Back to Home</a></aside><div class="admin-content"><header><div><p class="eyebrow">ADMINISTRATOR</p><h1>${pageLabel}</h1></div><span>${esc(
-			s.profile.user
+			s.profile.user,
 		)}</span></header><div id="admin-message" role="status" hidden></div><section class="panel">${
 			s.page === "duties"
 				? '<div class="section-title"><h2>Filter Duty Records</h2></div>'
@@ -1211,10 +1223,10 @@
 			s.page === "reports"
 				? `<section class="panel report-tools"><span class="hint">${esc(s.report)} · ${
 						s.result.total
-				  } matching records · Export all matches</span>${btn("Excel", "xlsx")}${btn(
+					} matching records · Export all matches</span>${btn("Excel", "xlsx")}${btn(
 						"PDF",
-						"pdf"
-				  )}</section>`
+						"pdf",
+					)}</section>`
 				: ""
 		}${metricCards()}<section class="panel"><div class="section-title"><div><h2>${
 			s.page === "reports" ? esc(s.report) + " Report" : pageLabel
@@ -1227,9 +1239,9 @@
 		}${
 			s.page === "balances" && s.profile.can_finance
 				? btn("Add Opening Amount", "opening-add") +
-				  btn("Record Returned Cash", "opening-return")
+					btn("Record Returned Cash", "opening-return")
 				: ""
-		}${s.page === "vehicles" ? btn("Add Vehicle", "add-vehicle") : ""}</div></div>${
+		}${s.page === "duties" && s.profile.can_override_duty ? btn("Start New Duty", "start-duty") : ""}${s.page === "vehicles" ? btn("Add Vehicle", "add-vehicle") : ""}</div></div>${
 			s.page === "people" && (s.profile.can_create_users ?? s.profile.can_manage_users)
 				? '<p class="hint">For a new salesperson, choose the Sales Role Profile on the User form.</p>'
 				: ""
@@ -1244,23 +1256,25 @@
 		}${table(
 			s.result.rows,
 			s.page === "overview" ? "overview" : kind,
-			s.page !== "reports"
+			s.page !== "reports",
 		)}<div class="pagination">${btn(
 			"Previous",
 			"previous",
-			s.number <= 1 ? "disabled" : ""
+			s.number <= 1 ? "disabled" : "",
 		)}<span>Page ${s.number} · ${s.result.total} records</span>${btn(
 			"Next",
 			"next",
-			s.number * (s.result.page_size || 20) >= s.result.total ? "disabled" : ""
+			s.number * (s.result.page_size || 20) >= s.result.total ? "disabled" : "",
 		)}</div></section><footer>Financial changes preserve original transactions and audit history.</footer></div><dialog id="admin-dialog"></dialog>`;
 		bind();
 	}
 	function modal(title, body) {
 		const d = root.querySelector("#admin-dialog");
 		d.routeCleanup?.();
+		delete d.dataset.editing;
+		d.classList.remove("vehicle-form-dialog");
 		d.innerHTML = `<div class="section-title"><h2>${esc(
-			title
+			title,
 		)}</h2><button type="button" data-close aria-label="Close">×</button></div><div id="dialog-error" role="alert" hidden></div>${body}`;
 		bindDateInputs(d);
 		d.classList.toggle("ledger-details-dialog", !!d.querySelector("[data-ledger-entry]"));
@@ -1283,6 +1297,7 @@
 			const keys = [...new Set(data.flatMap((item) => Object.keys(item || {})))]
 				.filter(
 					(key) =>
+						!hiddenVehicleFields.has(key) &&
 						![
 							"doctype",
 							"idx",
@@ -1291,7 +1306,7 @@
 							"parentfield",
 							"territory",
 							"territories",
-						].includes(key)
+						].includes(key),
 				)
 				.slice(0, 15);
 			return `<div class="table-scroll"><table><thead><tr>${keys
@@ -1309,11 +1324,11 @@
 										key === "no_visit_duty"
 											? value(key, row?.[key])
 											: depth < 3
-											? renderDetail(row?.[key], depth + 1)
-											: esc(row?.[key])
-									}</td>`
+												? renderDetail(row?.[key], depth + 1)
+												: esc(row?.[key])
+									}</td>`,
 							)
-							.join("")}</tr>`
+							.join("")}</tr>`,
 				)
 				.join("")}</tbody></table></div>`;
 		}
@@ -1321,6 +1336,7 @@
 			return `<dl class="detail-grid">${Object.entries(data)
 				.filter(
 					([key]) =>
+						!hiddenVehicleFields.has(key) &&
 						![
 							"doctype",
 							"idx",
@@ -1334,20 +1350,20 @@
 							"_comments",
 							"_assign",
 							"_liked_by",
-						].includes(key)
+						].includes(key),
 				)
 				.map(
 					([key, val]) =>
-						`<div><dt>${title(key)}</dt><dd>${
+						`<div data-detail-field="${esc(key)}"><dt>${title(key)}</dt><dd>${
 							key.endsWith("_available") ||
 							isDuration(key) ||
 							isDateField(key) ||
 							key === "no_visit_duty"
 								? value(key, val)
 								: depth < 3
-								? renderDetail(val, depth + 1)
-								: esc(val)
-						}</dd></div>`
+									? renderDetail(val, depth + 1)
+									: esc(val)
+						}</dd></div>`,
 				)
 				.join("")}</dl>`;
 		return esc(data);
@@ -1363,7 +1379,7 @@
 			kind === "ledger"
 				? `<p class="hint ledger-entry-count">${rows.length} ${
 						rows.length === 1 ? "entry" : "entries"
-				  }${data?.total > rows.length ? ` shown of ${data.total}` : ""}</p>`
+					}${data?.total > rows.length ? ` shown of ${data.total}` : ""}</p>`
 				: ""
 		}${table(rows, kind)}</details>`;
 	}
@@ -1384,16 +1400,16 @@
 	}
 	function allocationRow(row = {}) {
 		return `<div class="allocation-row"><label>Invoice<input data-invoice value="${esc(
-			row.invoice || ""
+			row.invoice || "",
 		)}" placeholder="Sales Invoice ID"></label><label>Amount<input data-allocated type="number" step="0.01" min="0" value="${esc(
-			row.amount || ""
+			row.amount || "",
 		)}"></label><button type="button" data-remove-allocation>Remove</button></div>`;
 	}
 	function allocationFields(rows) {
 		return `<fieldset><legend>Invoice Allocations</legend><div id="admin-allocations">${rows
 			.map(allocationRow)
 			.join(
-				""
+				"",
 			)}</div><button type="button" data-add-allocation>Add Invoice Allocation</button></fieldset>`;
 	}
 	function readAllocations() {
@@ -1401,7 +1417,7 @@
 			.filter(
 				(row) =>
 					row.querySelector("[data-invoice]").value ||
-					row.querySelector("[data-allocated]").value
+					row.querySelector("[data-allocated]").value,
 			)
 			.map((row) => ({
 				invoice: row.querySelector("[data-invoice]").value.trim(),
@@ -1421,14 +1437,14 @@
 					? shortDate(el.value)
 					: ""
 				: el.type === "file"
-				? [...el.files].map((file) => file.name).join(", ")
-				: el.type === "checkbox"
-				? el.checked
-					? "Yes"
-					: "No"
-				: el.tagName === "SELECT"
-				? el.selectedOptions[0]?.textContent || el.value
-				: el.value;
+					? [...el.files].map((file) => file.name).join(", ")
+					: el.type === "checkbox"
+						? el.checked
+							? "Yes"
+							: "No"
+						: el.tagName === "SELECT"
+							? el.selectedOptions[0]?.textContent || el.value
+							: el.value;
 			const task = el.closest("[data-pending-task]")?.querySelector("legend")?.textContent;
 			const fieldLabel =
 				el.getAttribute("aria-label") || label?.textContent.trim() || title(el.name);
@@ -1457,16 +1473,16 @@
 				method === "replace_financial"
 					? "The original transaction will be reversed and a replacement created."
 					: method === "request_field_correction"
-					? "A correction request will be recorded. The original record will remain unchanged."
-					: method === "record_opening_movement"
-					? "A cash ledger entry will record this addition or return. The balances shown above are the expected result. Finalized DSR records will stay unchanged."
-					: method === "manage_user"
-					? "Only this salesperson’s Smart DSR access will change. User roles and profile details will stay unchanged."
-					: method === "change_duty_status"
-					? "The duty status will change after the server checks pending work and required evidence."
-					: method === "correct_metadata"
-					? "Eligible fields will be updated. Submitted visits and finalized DSRs create a correction request instead of changing the original."
-					: "The server will validate and save this action.";
+						? "A correction request will be recorded. The original record will remain unchanged."
+						: method === "record_opening_movement"
+							? "A cash ledger entry will record this addition or return. The balances shown above are the expected result. Finalized DSR records will stay unchanged."
+							: method === "manage_user"
+								? "Only this salesperson’s Smart DSR access will change. User roles and profile details will stay unchanged."
+								: method === "change_duty_status"
+									? "The duty status will change after the server checks pending work and required evidence."
+									: method === "correct_metadata"
+										? "Eligible fields will be updated. Submitted visits and finalized DSRs create a correction request instead of changing the original."
+										: "The server will validate and save this action.";
 			dialog.innerHTML = `<h2 id="save-confirm-title">Confirm ${esc(action)}</h2>${
 				record
 					? `<p class="save-confirm-record">Record: <strong>${esc(record)}</strong></p>`
@@ -1477,15 +1493,15 @@
 							.map(
 								(row) =>
 									`<tr><th scope="row">${esc(row.label)}</th><td>${esc(
-										row.before || "Not set"
-									)}</td><td>${esc(row.after || "Not set")}</td></tr>`
+										row.before || "Not set",
+									)}</td><td>${esc(row.after || "Not set")}</td></tr>`,
 							)
 							.join("")}</tbody></table></div>`
 					: `<p class="hint">No form fields have changed. You are confirming the ${esc(
-							action.toLowerCase()
-					  )} action.</p>`
+							action.toLowerCase(),
+						)} action.</p>`
 			}<p class="hint">${esc(
-				effect
+				effect,
 			)}</p><div class="save-confirm-actions"><button type="button" data-cancel-save autofocus>Cancel</button><button type="button" class="primary" data-confirm-save>Confirm Save</button></div>`;
 			let accepted = false;
 			dialog.querySelector("[data-cancel-save]").onclick = () => dialog.close();
@@ -1499,7 +1515,7 @@
 					dialog.remove();
 					resolve(accepted);
 				},
-				{ once: true }
+				{ once: true },
 			);
 			root.append(dialog);
 			dialog.showModal();
@@ -1511,15 +1527,16 @@
 		method,
 		fixed = {},
 		transform = (x) => x,
-		standardSave = true
+		standardSave = true,
 	) {
 		const key = crypto.randomUUID();
 		const d = modal(
 			title,
 			`<form>${body}<button class="primary">${
 				standardSave ? "Save" : "Save Vehicle"
-			}</button></form>`
+			}</button></form>`,
 		);
+		d.classList.toggle("vehicle-form-dialog", method === "manage_vehicle");
 		const allocations = d.querySelector("#admin-allocations");
 		if (allocations) {
 			d.querySelector("[data-add-allocation]").onclick = () =>
@@ -1534,6 +1551,12 @@
 		form.onsubmit = async (e) => {
 			e.preventDefault();
 			if (d.dataset.saving) return;
+			const pendingVehicle = form.querySelector("[data-new-vehicle]:not([hidden])");
+			if (pendingVehicle) {
+				pendingVehicle.querySelector('[role="status"]').textContent =
+					"Add & Allocate the vehicle, or cancel adding it, before saving.";
+				return;
+			}
 			d.dataset.saving = "1";
 			const submit = e.target.querySelector("button.primary");
 			submit.disabled = true;
@@ -1583,14 +1606,14 @@
 							(row) =>
 								`${row.label}: ${row.before || "Not set"} → ${
 									row.after || "Not set"
-								}`
+								}`,
 						)
 						.join("; ")
 				).slice(0, 2000);
 			Promise.resolve()
 				.then(() => transform(values))
 				.then((transformed) =>
-					perform(method, { ...fixed, ...transformed }, reasonText, key)
+					perform(method, { ...fixed, ...transformed }, reasonText, key),
 				)
 				.catch((error) => {
 					const box = d.querySelector("#dialog-error");
@@ -1613,7 +1636,7 @@
 				adding ? "Amount to Add" : "Amount Returned to Admin",
 				"value",
 				"",
-				'type="number" min="0.01" step="0.01" required'
+				'type="number" min="0.01" step="0.01" required',
 			)}<label>Reason<textarea name="reason_text" required maxlength="2000" placeholder="Explain this cash addition or return"></textarea></label><div data-balance-preview role="status"></div>`,
 			"record_opening_movement",
 			{ action },
@@ -1622,7 +1645,7 @@
 				value: values.value,
 				expected_balance: snapshot?.current_cash ?? 0,
 				expected_opening: snapshot?.opening_balance ?? 0,
-			})
+			}),
 		);
 		const form = d.querySelector("form"),
 			person = form.elements.user,
@@ -1667,22 +1690,22 @@
 				amount.setCustomValidity(
 					adding
 						? "Amount to Add cannot exceed ₹10,00,000 per entry."
-						: `Returned cash cannot exceed the closing balance of ${money(limit)}.`
+						: `Returned cash cannot exceed the closing balance of ${money(limit)}.`,
 				);
 			const after = projected();
 			preview.innerHTML = `<div class="balance-movement-preview"><p>Current Opening: <strong>${esc(
-				money(snapshot.opening_balance)
+				money(snapshot.opening_balance),
 			)}</strong></p><p>Current Closing: <strong>${esc(
-				money(snapshot.current_cash)
+				money(snapshot.current_cash),
 			)}</strong></p><p>Opening After Save: <strong>${esc(
-				money(after.opening)
+				money(after.opening),
 			)}</strong></p><p>Closing After Save: <strong>${
 				exceeds ? "Invalid amount" : esc(money(after.closing))
 			}</strong></p></div>${
 				!adding
 					? `<p class="hint" ${exceeds ? 'role="alert"' : ""}>${
 							exceeds ? "Returned cash is too high. " : ""
-					  }Maximum return: <strong>${esc(money(limit))}</strong>.</p>`
+						}Maximum return: <strong>${esc(money(limit))}</strong>.</p>`
 					: ""
 			}<p class="hint">${
 				adding
@@ -1717,11 +1740,42 @@
 		};
 		form.elements.reason_text.oninput = () =>
 			form.elements.reason_text.setCustomValidity(
-				form.elements.reason_text.value.trim() ? "" : "Enter a reason before saving."
+				form.elements.reason_text.value.trim() ? "" : "Enter a reason before saving.",
 			);
 		person.onchange = loadBalance;
 		amount.oninput = update;
 		await loadBalance();
+	}
+	function vehicleDocumentFields(r = {}, required = false) {
+		return (
+			select(
+				"Fuel Type",
+				"fuel_type",
+				["Petrol", "Diesel", "CNG"],
+				r.fuel_type || "Petrol",
+			) +
+			'<fieldset class="vehicle-documents"><legend>Vehicle Documents</legend>' +
+			[
+				["insurance", "Insurance"],
+				["puc", "PUC"],
+				["rc", "RC"],
+				["fastag", "FASTag"],
+			]
+				.map(
+					([key, label]) =>
+						`<input type="hidden" name="${key}_available" value="0"><label class="dsr-checkbox-option"><input type="checkbox" name="${key}_available" value="1" ${required ? "required" : ""} ${Number(r[key + "_available"]) ? "checked" : ""}><span>${label} Available</span></label>`,
+				)
+				.join("") +
+			"</fieldset>" +
+			input(
+				"Insurance Expiry (optional)",
+				"insurance_expiry",
+				r.insurance_expiry || "",
+				'type="date"',
+			) +
+			input("PUC Expiry (optional)", "puc_expiry", r.puc_expiry || "", 'type="date"') +
+			input("RC Expiry (optional)", "rc_expiry", r.rc_expiry || "", 'type="date"')
+		);
 	}
 	function vehicleFields(r = {}) {
 		const users = [...s.profile.users];
@@ -1731,49 +1785,21 @@
 				full_name: r.allocated_to_name || r.allocated_to,
 			});
 		return (
-			`<label>Allocated Salesperson<select name="allocated_to" required><option value="">Select salesperson</option>${users
+			`<label>Allocated Salesperson<select name="allocated_to" aria-label="Allocated Salesperson" required><option value="">Select salesperson</option>${users
 				.map(
 					(user) =>
 						`<option value="${esc(user.name)}" ${
 							r.allocated_to === user.name ? "selected" : ""
-						}>${esc(user.full_name || user.name)} (${esc(user.name)})</option>`
+						}>${esc(user.full_name || user.name)} (${esc(user.name)})</option>`,
 				)
 				.join("")}</select></label>` +
 			input(
 				"Vehicle Number",
 				"registration_number",
 				r.registration_number || "",
-				"required"
+				"required",
 			) +
-			select(
-				"Fuel Type",
-				"fuel_type",
-				["Petrol", "Diesel", "CNG"],
-				r.fuel_type || "Petrol"
-			) +
-			[
-				["insurance", "Insurance"],
-				["puc", "PUC"],
-				["rc", "RC"],
-				["fastag", "FASTag"],
-			]
-				.map(
-					([key, label]) =>
-						`<input type="hidden" name="${key}_available" value="0"><label class="dsr-checkbox-option"><input type="checkbox" name="${key}_available" value="1" ${
-							!r.name ? "required" : ""
-						} ${
-							Number(r[key + "_available"]) ? "checked" : ""
-						}><span>${label} Available</span></label>`
-				)
-				.join("") +
-			input(
-				"Insurance Expiry (optional)",
-				"insurance_expiry",
-				r.insurance_expiry || "",
-				'type="date"'
-			) +
-			input("PUC Expiry (optional)", "puc_expiry", r.puc_expiry || "", 'type="date"') +
-			input("RC Expiry (optional)", "rc_expiry", r.rc_expiry || "", 'type="date"') +
+			vehicleDocumentFields(r, !r.name) +
 			select("Status", "status", ["Active", "Inactive"], r.status || "Active")
 		);
 	}
@@ -1784,14 +1810,14 @@
 			"manage_vehicle",
 			r.name ? { name: r.name } : {},
 			(values) => ({ values }),
-			false
+			false,
 		);
 	}
 	function editDsrAccess(profile) {
 		formDialog(
 			"Edit Smart DSR Access",
 			`<p>Salesperson: <strong>${esc(
-				profile.employee_name || profile.account || profile.name
+				profile.employee_name || profile.account || profile.name,
 			)}</strong></p>${select(
 				"Smart DSR Access",
 				"access_enabled",
@@ -1799,10 +1825,10 @@
 					["1", "Active"],
 					["0", "Deactivated"],
 				],
-				Number(profile.smart_dsr_disabled) ? "0" : "1"
+				Number(profile.smart_dsr_disabled) ? "0" : "1",
 			)}`,
 			"manage_user",
-			{ user: profile.account || profile.name }
+			{ user: profile.account || profile.name },
 		);
 	}
 	async function view(kind, name) {
@@ -1813,6 +1839,7 @@
 			delete vehicleDetails.added_by_name;
 			delete vehicleDetails.added_by_salesperson;
 			for (const field of [
+				...hiddenVehicleFields,
 				"vehicle_type",
 				"make",
 				"model",
@@ -1826,8 +1853,8 @@
 				"Vehicle · " + r.registration_number,
 				`<div class="detail-actions">${btn(
 					"Edit Vehicle",
-					"edit-vehicle"
-				)}</div>${jsonBlock("Vehicle details", vehicleDetails)}`
+					"edit-vehicle",
+				)}</div>${jsonBlock("Vehicle details", vehicleDetails)}`,
 			);
 			d.querySelector('[data-action="edit-vehicle"]').onclick = () => manageVehicle(r);
 			return;
@@ -1839,20 +1866,20 @@
 				? `${
 						userProfileLink(p.account || p.name || name)
 							? `<div class="salesperson-profile-action"><div><h3>User Profile</h3><p>Edit contact details and user settings in ERPNext.</p></div>${userProfileLink(
-									p.account || p.name || name
-							  )}</div>`
+									p.account || p.name || name,
+								)}</div>`
 							: ""
-				  }<div class="detail-actions">${
+					}<div class="detail-actions">${
 						s.profile.can_manage_users
 							? btn("Edit Smart DSR Access", "edit-dsr-access")
 							: ""
-				  }</div>`
+					}</div>`
 				: kind === "balances" && s.page === "balances" && s.profile.can_finance
-				? `<div class="detail-actions">${btn("Add Opening Amount", "opening-add")}${btn(
-						"Record Returned Cash",
-						"opening-return"
-				  )}</div>`
-				: "";
+					? `<div class="detail-actions">${btn("Add Opening Amount", "opening-add")}${btn(
+							"Record Returned Cash",
+							"opening-return",
+						)}</div>`
+					: "";
 			const d = modal(
 				"Salesperson · " + (p.employee_name || name),
 				`${controls}${jsonBlock("Salesperson Profile", p)}${jsonBlock(
@@ -1861,22 +1888,22 @@
 						initial_opening: data.initial_opening,
 						current_cash: data.current_cash,
 						previous_finalized: data.previous_finalized,
-					}
+					},
 				)}${linkedDetail("Duty history", data.duties, "duties")}${linkedDetail(
 					"DSR history",
 					data.dsrs,
-					"dsrs"
-				)}${linkedDetail("Cash ledger and adjustments", data.ledger, "ledger")}`
+					"dsrs",
+				)}${linkedDetail("Cash ledger and adjustments", data.ledger, "ledger")}`,
 			);
 			bindLinkedDetails(d);
 			d.querySelector('[data-action="opening-add"]')?.addEventListener("click", () =>
-				run(() => openingMovement("add", name))
+				run(() => openingMovement("add", name)),
 			);
 			d.querySelector('[data-action="opening-return"]')?.addEventListener("click", () =>
-				run(() => openingMovement("return", name))
+				run(() => openingMovement("return", name)),
 			);
 			d.querySelector('[data-action="edit-dsr-access"]')?.addEventListener("click", () =>
-				editDsrAccess(p)
+				editDsrAccess(p),
 			);
 			return;
 		}
@@ -1890,34 +1917,449 @@
 							.map(
 								(p) =>
 									`<figure><a href="${esc(
-										p.photo
+										p.photo,
 									)}" target="_blank" rel="noopener"><img src="${esc(
-										p.photo
+										p.photo,
 									)}" alt="Original private shop evidence"></a><figcaption>${date(
-										p.captured_at
-									)} · ${esc(p.capture_source)}</figcaption></figure>`
+										p.captured_at,
+									)} · ${esc(p.capture_source)}</figcaption></figure>`,
 							)
 							.join("")}</div>`
 					: ""
 			}${Object.entries(data)
-				.map(([key, value]) =>
-					linkedDetail(
-						title(key),
-						value,
-						{
-							visits: "visits",
-							collections: "collections",
-							expenses: "expenses",
-							ledger: "ledger",
-							gps: "gps",
-						}[key]
-					)
+				.filter(
+					([key]) =>
+						!["editable_fields", "allocated_vehicles", "vehicle_account"].includes(
+							key,
+						),
 				)
-				.join("")}`
+				.map(
+					([key, value]) =>
+						(key === "record" ? "<div data-record-details>" : "") +
+						linkedDetail(
+							title(key),
+							value,
+							{
+								visits: "visits",
+								collections: "collections",
+								expenses: "expenses",
+								ledger: "ledger",
+								gps: "gps",
+							}[key],
+						) +
+						(key === "record" ? "</div>" : ""),
+				)
+				.join("")}`,
 		);
+		if (dataset === "dsrs" && r.doctype === "DSR" && !Number(r.smart_dsr) && !r.smart_duty) {
+			const controls = document.createElement("div");
+			controls.className = "duty-detail-actions";
+			controls.setAttribute("role", "group");
+			controls.setAttribute("aria-label", "DSR actions");
+			controls.innerHTML =
+				btn("Edit DSR", "edit-legacy-dsr") + btn("Delete DSR", "delete-dsr");
+			controls.querySelector('[data-action="edit-legacy-dsr"]').onclick = () =>
+				editDutyInline(d, controls, data, kind, name);
+			d.querySelector(".section-title").after(controls);
+			controls.querySelector('[data-action="delete-dsr"]').onclick = () =>
+				formDialog(
+					"Delete DSR",
+					`<p>${Number(r.docstatus) === 1 ? "This submitted DSR will be cancelled, then deleted." : "This DSR will be deleted."} An audit snapshot and attachments will be retained.</p>` +
+						input("Reason", "reason_text", "", "required"),
+					"delete_dsr",
+					{ name: r.name },
+				);
+		}
+		if (dataset === "duties") {
+			const controls = document.createElement("div");
+			controls.className = "duty-detail-actions";
+			controls.setAttribute("role", "group");
+			controls.setAttribute("aria-label", "Duty actions");
+			controls.innerHTML = `${r.status === "Active" ? btn("Duty OFF", "duty-off") : r.status === "Closed" || s.profile.can_override_duty ? btn("Duty ON", "duty-on") : ""}${r.status !== "Finalized" || s.profile.can_override_duty ? btn("Edit DSR", "edit-dsr") : ""}${r.status !== "Finalized" ? btn("Delete Duty", "delete-duty") : ""}${s.profile.can_override_duty ? btn("Start New Duty", "start-duty-detail") : '<a href="/app/smart-dsr">Start New Duty</a>'}`;
+			d.querySelector(".section-title").after(controls);
+			controls
+				.querySelector('[data-action="start-duty-detail"]')
+				?.addEventListener("click", () => startAdminDuty(r.account));
+			for (const [action, status] of [
+				["duty-on", "Active"],
+				["duty-off", "Closed"],
+			])
+				controls
+					.querySelector(`[data-action="${action}"]`)
+					?.addEventListener("click", () =>
+						formDialog(
+							status === "Active" ? "Duty ON" : "Duty OFF",
+							s.profile.can_override_duty
+								? "<p>You can save without missing photos, GPS, visit details or meter readings.</p>" +
+										input("Note (optional)", "reason_text")
+								: "<p>Pending visits, breaks and required evidence must be complete before saving.</p>",
+							"change_duty_status",
+							{ duty: r.name, status },
+						),
+					);
+			controls
+				.querySelector('[data-action="edit-dsr"]')
+				?.addEventListener("click", () => editDutyInline(d, controls, data, kind, name));
+			controls
+				.querySelector('[data-action="delete-duty"]')
+				?.addEventListener("click", () =>
+					formDialog(
+						"Delete Duty",
+						"<p>Delete this duty, its draft DSR, and linked visits, breaks, travel, expenses and DSR cash entries. Collection overdue allocations will be reversed. An audit snapshot and attachments are retained. Posted ERP payments must be cancelled first.</p>" +
+							input("Reason", "reason_text", "", "required"),
+						"delete_duty",
+						{ duty: r.name },
+					),
+				);
+		}
 		bindLinkedDetails(d);
 		if (dataset === "duties" && window.SmartDSRRoute)
 			window.SmartDSRRoute.mount(d, () => api("duty_route", { duty: r.name }));
+	}
+	function vehicleSelector(account, current, vehicles = []) {
+		const box = document.createElement("div");
+		box.className = "allocated-vehicle-picker";
+		box.innerHTML =
+			'<select name="vehicle_number" aria-label="Vehicle Number"></select><p class="hint" data-vehicle-note></p><button type="button" data-add-allocated>Add Vehicle</button><div data-new-vehicle hidden><label>New Vehicle Number<input aria-label="New Vehicle Number" autocomplete="off"></label><button type="button" data-confirm-vehicle>Add & Allocate</button><button type="button" data-cancel-vehicle>Cancel Add</button><p role="status"></p></div>';
+		const selector = box.querySelector("select");
+		const note = box.querySelector("[data-vehicle-note]");
+		const add = box.querySelector("[data-add-allocated]");
+		const create = box.querySelector("[data-new-vehicle]");
+		const number = create.querySelector("input");
+		number.name = "registration_number";
+		const details = document.createElement("div");
+		details.className = "vehicle-add-details";
+		details.innerHTML = vehicleDocumentFields({}, true);
+		number.closest("label").after(details);
+		bindDateInputs(details);
+		const enableCreate = (enabled) =>
+			create
+				.querySelectorAll("input, select")
+				.forEach((field) => (field.disabled = !enabled));
+		enableCreate(false);
+		const confirm = create.querySelector("[data-confirm-vehicle]");
+		const requestKey = crypto.randomUUID();
+		function populate(rows, value = "") {
+			selector.replaceChildren(
+				new Option(rows.length ? "Select allocated vehicle" : "No vehicle allocated", ""),
+			);
+			for (const row of rows)
+				selector.add(new Option(row.registration_number, row.registration_number));
+			selector.value = rows.some((row) => row.registration_number === value) ? value : "";
+			add.hidden = rows.length > 0;
+			note.textContent =
+				current && !rows.some((row) => row.registration_number === current)
+					? `Recorded vehicle: ${current}. Select a currently allocated vehicle to change it.`
+					: rows.length
+						? ""
+						: "Add a vehicle number to allocate it to this salesperson.";
+		}
+		populate(vehicles, current);
+		add.onclick = () => {
+			create.hidden = false;
+			enableCreate(true);
+			add.hidden = true;
+			number.focus();
+		};
+		create.querySelector("[data-cancel-vehicle]").onclick = () => {
+			create.hidden = true;
+			enableCreate(false);
+			add.hidden = false;
+		};
+		confirm.onclick = async () => {
+			if (!number.value.trim()) {
+				number.focus();
+				return;
+			}
+			if (
+				![...create.querySelectorAll("input, select")].every((field) =>
+					field.reportValidity(),
+				)
+			)
+				return;
+			confirm.disabled = true;
+			const values = {};
+			create.querySelectorAll("input[name], select[name]").forEach((field) => {
+				if (!field.disabled && (field.type !== "checkbox" || field.checked))
+					values[field.name] = field.value;
+			});
+			const status = create.querySelector('[role="status"]');
+			try {
+				await api("add_allocated_vehicle", {
+					account,
+					registration_number: number.value.trim(),
+					values: JSON.stringify(values),
+					request_key: requestKey,
+				});
+				const rows = await api("allocated_vehicles", { account });
+				populate(rows, rows[0]?.registration_number || "");
+				create.hidden = true;
+				enableCreate(false);
+				note.textContent = "Vehicle added and allocated. Save the duty to use it.";
+			} catch (error) {
+				status.textContent = error.message;
+			} finally {
+				confirm.disabled = false;
+			}
+		};
+		Object.defineProperty(box, "value", { get: () => selector.value });
+		box.reportValidity = () => selector.reportValidity();
+		return box;
+	}
+	function inlineInput(field, current) {
+		const editor = document.createElement(
+			["Select", "Check"].includes(field.fieldtype)
+				? "select"
+				: ["Text", "Small Text", "Long Text", "Text Editor"].includes(field.fieldtype)
+					? "textarea"
+					: "input",
+		);
+		editor.name = field.fieldname;
+		editor.setAttribute("aria-label", field.label);
+		if (editor.tagName === "SELECT") {
+			const options =
+				field.fieldtype === "Check"
+					? [
+							["0", "No"],
+							["1", "Yes"],
+						]
+					: [
+							["", "Not provided"],
+							...(field.options || "")
+								.split("\n")
+								.filter(Boolean)
+								.map((value) => [value, value]),
+						];
+			for (const [value, label] of options) editor.add(new Option(label, value));
+			editor.value = field.fieldtype === "Check" ? String(Number(current || 0)) : current;
+		} else {
+			if (["Float", "Currency", "Int", "Percent"].includes(field.fieldtype)) {
+				editor.type = "number";
+				editor.step = field.fieldtype === "Int" ? "1" : "any";
+				if (field.fieldname === "verified_km") editor.min = "0";
+			}
+			if (field.fieldtype === "Date") {
+				editor.type = "date";
+				current = String(current || "").slice(0, 10);
+			} else if (field.fieldtype === "Datetime") {
+				editor.type = "datetime-local";
+				editor.step = "1";
+				if (current) {
+					const stamp = new Date(String(current).replace(" ", "T"));
+					const pad = (value) => String(value).padStart(2, "0");
+					current = Number.isNaN(stamp.getTime())
+						? ""
+						: `${stamp.getFullYear()}-${pad(stamp.getMonth() + 1)}-${pad(stamp.getDate())}T${pad(stamp.getHours())}:${pad(stamp.getMinutes())}:${pad(stamp.getSeconds())}`;
+				}
+			}
+			editor.value = current ?? "";
+		}
+		return editor;
+	}
+	function inlineTable(field, current) {
+		const wrapper = document.createElement("div");
+		wrapper.className = "inline-child-table";
+		wrapper.innerHTML = `<div class="table-scroll"><table><thead><tr>${field.columns.map((col) => `<th>${esc(col.label)}</th>`).join("")}<th>Actions</th></tr></thead><tbody></tbody></table></div><button type="button" data-add-child>Add Row</button>`;
+		const tbody = wrapper.querySelector("tbody");
+		let sequence = 0;
+		function addRow(item = {}) {
+			const row = document.createElement("tr");
+			if (item.name) row.dataset.rowName = item.name;
+			const rowNumber = ++sequence;
+			for (const column of field.columns) {
+				const cell = document.createElement("td");
+				const editor = inlineInput(column, item[column.fieldname] ?? "");
+				editor.setAttribute(
+					"aria-label",
+					`${field.label} row ${rowNumber} ${column.label}`,
+				);
+				cell.append(editor);
+				row.append(cell);
+			}
+			const action = document.createElement("td");
+			const remove = document.createElement("button");
+			remove.type = "button";
+			remove.textContent = "Remove Row";
+			remove.setAttribute("aria-label", `Remove ${field.label} row ${rowNumber}`);
+			remove.onclick = () => row.remove();
+			action.append(remove);
+			row.append(action);
+			tbody.append(row);
+		}
+		for (const row of current) addRow(row);
+		wrapper.querySelector("[data-add-child]").onclick = () => addRow();
+		Object.defineProperty(wrapper, "value", {
+			get: () =>
+				JSON.stringify(
+					[...tbody.rows].map((row) => {
+						const value = row.dataset.rowName ? { name: row.dataset.rowName } : {};
+						row.querySelectorAll("input, select, textarea").forEach(
+							(editor) => (value[editor.name] = editor.value),
+						);
+						return value;
+					}),
+				),
+		});
+		wrapper.reportValidity = () =>
+			[...wrapper.querySelectorAll("input, select, textarea")].every((editor) =>
+				editor.reportValidity(),
+			);
+		return wrapper;
+	}
+	function editDutyInline(dialog, controls, data, kind, name) {
+		if (dialog.dataset.editing) return;
+		const record = data.record;
+		const grid = dialog.querySelector("[data-record-details] .detail-grid");
+		if (!grid) return;
+		const fields = (
+			data.editable_fields?.length
+				? data.editable_fields
+				: [
+						{
+							fieldname: "vehicle_number",
+							label: "Vehicle Number",
+							fieldtype: "Data",
+						},
+						{
+							fieldname: "start_location",
+							label: "Starting Location",
+							fieldtype: "Select",
+							options: "Home\nCurrent Location\nNight Stay",
+						},
+						{
+							fieldname: "fuel_type",
+							label: "Fuel Type",
+							fieldtype: "Select",
+							options: "Petrol\nDiesel\nCNG",
+						},
+						{
+							fieldname: "duty_off_reason",
+							label: "Duty OFF Reason",
+							fieldtype: "Small Text",
+						},
+					]
+		).filter((field) => !hiddenVehicleFields.has(field.fieldname));
+		const originals = [];
+		const editors = [];
+		const initial = new Map();
+		const key = crypto.randomUUID();
+		dialog.dataset.editing = "1";
+		grid.closest("details").open = true;
+		for (const field of fields) {
+			let cell = [...grid.children].find((el) => el.dataset.detailField === field.fieldname);
+			const added = !cell;
+			if (!cell) {
+				cell = document.createElement("div");
+				cell.dataset.detailField = field.fieldname;
+				cell.innerHTML = `<dt>${esc(field.label)}</dt><dd></dd>`;
+				grid.append(cell);
+			}
+			const dd = cell.querySelector("dd");
+			originals.push({ cell, dd, html: dd.innerHTML, added });
+			const current = record[field.fieldname] ?? field.value ?? "";
+			const editor =
+				field.fieldname === "vehicle_number"
+					? vehicleSelector(
+							data.vehicle_account || record.account,
+							current,
+							data.allocated_vehicles || [],
+						)
+					: field.fieldtype === "Table"
+						? inlineTable(field, current || [])
+						: inlineInput(field, current);
+			if (field.fieldtype === "Table") cell.classList.add("inline-table-field");
+			initial.set(field.fieldname, editor.value);
+			dd.replaceChildren(editor);
+			cell.classList.add("is-editing");
+			editors.push({ editor, field });
+		}
+		const existing = [...controls.children];
+		existing.forEach((button) => (button.hidden = true));
+		const actions = document.createElement("div");
+		actions.className = "inline-edit-actions";
+		actions.innerHTML =
+			'<button type="button" class="primary" data-inline-save>Save</button><button type="button" data-inline-cancel>Cancel</button><span role="status">Edit the details below, then save.</span>';
+		controls.append(actions);
+		const save = actions.querySelector("[data-inline-save]");
+		const cancel = actions.querySelector("[data-inline-cancel]");
+		const error = dialog.querySelector("#dialog-error");
+		cancel.onclick = () => {
+			for (const { cell, dd, html, added } of originals) {
+				if (added) cell.remove();
+				else {
+					dd.innerHTML = html;
+					cell.classList.remove("is-editing", "inline-table-field");
+				}
+			}
+			existing.forEach((button) => (button.hidden = false));
+			actions.remove();
+			delete dialog.dataset.editing;
+			error.hidden = true;
+		};
+		save.onclick = async () => {
+			if (save.disabled) return;
+			for (const { editor } of editors) if (!editor.reportValidity()) return;
+			const changes = {};
+			const review = [];
+			for (const { editor, field } of editors)
+				if (editor.value !== initial.get(field.fieldname)) {
+					changes[field.fieldname] =
+						field.fieldtype === "Table"
+							? JSON.parse(editor.value)
+							: field.fieldtype === "Datetime" && editor.value
+								? new Date(editor.value).toISOString()
+								: editor.value;
+					const describeRows = (value) =>
+						JSON.parse(value)
+							.map(
+								(row, index) =>
+									`${index + 1}. ` +
+									field.columns
+										.map((col) => `${col.label}: ${row[col.fieldname] ?? ""}`)
+										.join("; "),
+							)
+							.join("\n") || "No rows";
+					review.push({
+						label: field.label,
+						before:
+							field.fieldtype === "Table"
+								? describeRows(initial.get(field.fieldname))
+								: initial.get(field.fieldname),
+						after:
+							field.fieldtype === "Table"
+								? describeRows(editor.value)
+								: editor.value,
+					});
+				}
+			if (!review.length) {
+				actions.querySelector('[role="status"]').textContent = "No changes to save.";
+				return;
+			}
+			save.disabled = cancel.disabled = true;
+			try {
+				if (!(await confirmSave("Edit DSR", record.name, review, "correct_metadata")))
+					return;
+				const scrollTop = dialog.scrollTop;
+				const legacy = record.doctype === "DSR";
+				const result = await api(legacy ? "edit_dsr" : "correct_metadata", {
+					...(legacy ? {} : { dataset: "duties" }),
+					name: record.name,
+					changes: JSON.stringify(changes),
+					reason_text: "Administrator saved DSR details inline.",
+					request_key: key,
+				});
+				await load();
+				await view(kind, name);
+				const refreshed = root.querySelector("#admin-dialog");
+				refreshed.scrollTop = scrollTop;
+				success(result);
+			} catch (err) {
+				error.textContent = err.message;
+				error.hidden = false;
+			} finally {
+				save.disabled = cancel.disabled = false;
+			}
+		};
 	}
 	function exportFile(type) {
 		const params = new URLSearchParams({
@@ -1928,10 +2370,57 @@
 		window.open(
 			"/api/method/srv_erp.smart_dsr.admin.export_report?" + params,
 			"_blank",
-			"noopener"
+			"noopener",
 		);
 	}
+	async function startAdminDuty(account = "") {
+		const dialog = formDialog(
+			"Start New Duty",
+			"<p>Select an allocated vehicle number, or add one if none is allocated.</p>" +
+				input("Salesperson", "account", account, 'list="dsr-users"') +
+				select("Starting Location", "start_location", [
+					["", "Not provided"],
+					"Home",
+					"Current Location",
+					"Night Stay",
+				]),
+			"start_duty",
+		);
+		const form = dialog.querySelector("form");
+		const person = form.elements.account;
+		person.options[0].textContent = "Use my account";
+		let sequence = 0;
+		const loadVehicles = async () => {
+			const token = ++sequence;
+			const selectedAccount = person.value || s.profile.user;
+			const submit = form.querySelector("button.primary");
+			submit.disabled = true;
+			try {
+				const rows = await api("allocated_vehicles", { account: selectedAccount });
+				if (token !== sequence || !dialog.isConnected) return;
+				form.querySelector("[data-start-vehicle]")?.remove();
+				const label = document.createElement("div");
+				label.dataset.startVehicle = "1";
+				label.innerHTML = "<p>Vehicle Number</p>";
+				label.append(vehicleSelector(selectedAccount, "", rows));
+				submit.before(label);
+			} catch (error) {
+				if (token === sequence) {
+					const box = dialog.querySelector("#dialog-error");
+					box.textContent = error.message;
+					box.hidden = false;
+				}
+			} finally {
+				if (token === sequence) submit.disabled = false;
+			}
+		};
+		person.onchange = () => run(loadVehicles);
+		await loadVehicles();
+	}
 	function bind() {
+		root.querySelector('[data-action="start-duty"]')?.addEventListener("click", () =>
+			startAdminDuty(),
+		);
 		bindDateInputs(root);
 		const form = root.querySelector("#admin-filters");
 		const toDisplay = form.querySelector('[data-date-display="to_date"]');
@@ -2034,10 +2523,10 @@
 						else if (action === "opening-add" || action === "opening-return")
 							await openingMovement(
 								action === "opening-add" ? "add" : "return",
-								button.dataset.user || ""
+								button.dataset.user || "",
 							);
 						else if (action === "xlsx" || action === "pdf") exportFile(action);
-					}))
+					})),
 		);
 	}
 	window.addEventListener("hashchange", () => {
@@ -2056,7 +2545,7 @@
 		})
 		.catch((e) => {
 			root.innerHTML = `<main class="denied"><h1>Smart DSR Administrator</h1><p role="alert">${esc(
-				e.message
+				e.message,
 			)}</p><a href="/app/home" target="_top">Return to Smart DSR</a></main>`;
 		});
 })();

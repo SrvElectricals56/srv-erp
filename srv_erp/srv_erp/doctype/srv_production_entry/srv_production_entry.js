@@ -1,5 +1,8 @@
 frappe.ui.form.on("SRV Production Entry", {
 	setup(frm) {
+		frm.set_query("supervisor", () => ({
+			query: "srv_erp.production.service.supervisor_query",
+		}));
 		frm.set_query("item_code", "items", (doc, cdt, cdn) => {
 			const row = locals[cdt][cdn];
 			return {
@@ -31,6 +34,7 @@ frappe.ui.form.on("SRV Production Entry", {
 		}
 	},
 	refresh(frm) {
+		frm.set_df_property("supervisor", "read_only", (frm.doc.items || []).some((row) => row.assignment) ? 1 : 0);
 		if (frm.doc.schedule && frappe.model.can_read("SRV Production Schedule")) {
 			frm.add_custom_button(
 				__("Production Schedule"),
@@ -41,7 +45,7 @@ frappe.ui.form.on("SRV Production Entry", {
 		if (frm.is_new() && !frm.doc.items?.length) {
 			frm.set_intro(
 				__(
-					"Open a production schedule and use Create → Production Entry to bring in its pending items.",
+					"Add enabled items directly, or open a production schedule and use Create → Production Entry to bring in its pending items.",
 				),
 				"blue",
 			);
@@ -51,6 +55,17 @@ frappe.ui.form.on("SRV Production Entry", {
 	},
 });
 frappe.ui.form.on("SRV Production Entry Item", {
+	async item_code(frm, cdt, cdn) {
+		const row = locals[cdt][cdn];
+		if (row.assignment || !row.item_code) return;
+		const item_code = row.item_code;
+		const { message } = await frappe.db.get_value("Item", item_code, ["item_name", "stock_uom"]);
+		if (locals[cdt][cdn].item_code !== item_code || locals[cdt][cdn].assignment) return;
+		await frappe.model.set_value(cdt, cdn, {
+			item_name: message.item_name,
+			uom: message.stock_uom,
+		});
+	},
 	async assignment(frm, cdt, cdn) {
 		const row = locals[cdt][cdn];
 		if (!row.assignment) return;

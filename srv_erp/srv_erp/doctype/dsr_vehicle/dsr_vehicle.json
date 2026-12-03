@@ -62,7 +62,7 @@
    "fieldtype": "Select",
    "label": "Fuel Type",
    "options": "Petrol\nDiesel\nCNG",
-   "reqd": 1
+   "reqd": 0
   },
   {
    "fieldname": "insurance_number",

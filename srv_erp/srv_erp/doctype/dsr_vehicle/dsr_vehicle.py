@@ -11,5 +11,5 @@ class DSRVehicle(SmartDocument):
 			self.registration_number = indian_vehicle_number(self.registration_number)
 		except ValueError as exc:
 			frappe.throw(str(exc))
-		if self.fuel_type not in ("Petrol", "Diesel", "CNG"):
+		if self.fuel_type and self.fuel_type not in ("Petrol", "Diesel", "CNG"):
 			frappe.throw("Select Petrol, Diesel or CNG.")
