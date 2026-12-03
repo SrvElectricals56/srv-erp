@@ -135,6 +135,19 @@ class TestSafetyStockAlerts(FrappeTestCase):
 		self.assertGreater(notif_indices[0], alerts_header_idx)
 		self.assertLess(notif_indices[0], alerts_spacer_idx)
 
+	def test_home_workspace_has_item_cost_analysis_report_shortcut(self):
+		ensure_home_workspace_shortcuts()
+		workspace = frappe.get_doc("Workspace", "Home")
+
+		shortcut = next(
+			(row for row in workspace.shortcuts if row.label == "Item Cost Analysis"),
+			None,
+		)
+
+		self.assertIsNotNone(shortcut)
+		self.assertEqual(shortcut.type, "Report")
+		self.assertEqual(shortcut.link_to, "Item Cost Analysis")
+
 	def test_list_view_shows_only_requested_columns(self):
 		meta = frappe.get_meta("Safety Stock Alert")
 		self.assertEqual(meta.title_field, "item_name")
