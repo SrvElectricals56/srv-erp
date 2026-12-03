@@ -82,7 +82,7 @@ def get_snapshots(filters):
 			"note",
 			"source_status",
 		],
-		order_by="item_code asc, posting_datetime desc, creation desc",
+		order_by="item_code asc, posting_datetime asc, creation asc",
 		limit_page_length=0,
 	)
 
@@ -172,6 +172,7 @@ def get_columns():
 			"label": _("Cost Per Pc"),
 			"fieldname": "unit_cost",
 			"fieldtype": "Float",
+			"precision": 6,
 			"width": 160,
 		},
 		{

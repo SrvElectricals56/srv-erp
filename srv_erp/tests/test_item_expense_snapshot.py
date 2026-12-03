@@ -5,6 +5,7 @@ from unittest.mock import patch
 from srv_erp.stock.item_expense_snapshot import (
 	calculate_costs,
 	get_item_expense,
+	get_item_expense_conversion_factor,
 	get_inward_rows,
 )
 from srv_erp.srv_erp.doctype.item_expense.item_expense import ItemExpense
@@ -131,6 +132,7 @@ class TestItemExpenseSnapshot(TestCase):
 	def test_costs_are_scaled_from_template_uom_to_stock_uom(self):
 		item_expense = SimpleNamespace(
 			qty=2,
+			total_cost=12,
 			expense=[
 				SimpleNamespace(exp_name="Material", exp_type="Raw Material", exp_amount=10),
 				SimpleNamespace(exp_name="Labor", exp_type="General", exp_amount=2),
@@ -143,3 +145,42 @@ class TestItemExpenseSnapshot(TestCase):
 		self.assertEqual(costs["unit_cost"], 1)
 		self.assertEqual(costs["total_cost"], 12)
 		self.assertEqual([component["exp_amount"] for component in costs["components"]], [10, 2])
+
+	def test_cost_per_stock_uom_uses_template_qty_and_conversion_factor(self):
+		item_expense = SimpleNamespace(
+			qty=4,
+			total_cost=500,
+			expense=[SimpleNamespace(exp_name="Material", exp_type="Raw Material", exp_amount=500)],
+		)
+		item_expense.get = lambda key: getattr(item_expense, key, [])
+
+		costs = calculate_costs(item_expense, inward_qty=25, conversion_factor=10)
+
+		self.assertEqual(costs["unit_cost"], 12.5)
+		self.assertEqual(costs["total_cost"], 312.5)
+		self.assertEqual(costs["components"][0]["exp_amount"], 312.5)
+
+	def test_unit_cost_uses_item_expense_total_cost(self):
+		item_expense = SimpleNamespace(
+			qty=2,
+			total_cost=18,
+			expense=[SimpleNamespace(exp_name="Material", exp_type="Raw Material", exp_amount=12)],
+		)
+		item_expense.get = lambda key: getattr(item_expense, key, [])
+
+		costs = calculate_costs(item_expense, inward_qty=12, conversion_factor=6)
+
+		self.assertEqual(costs["unit_cost"], 1.5)
+		self.assertEqual(costs["total_cost"], 18)
+		self.assertEqual(costs["components"][0]["exp_amount"], 12)
+
+	def test_expense_conversion_uses_erpnext_item_and_uom_conversion(self):
+		with patch("srv_erp.stock.item_expense_snapshot.get_conversion_factor") as get_conversion:
+			get_conversion.return_value = {"conversion_factor": 10}
+
+			conversion_factor = get_item_expense_conversion_factor(
+				"VARIANT-1", "Box", "Nos"
+			)
+
+		self.assertEqual(conversion_factor, 10)
+		get_conversion.assert_called_once_with("VARIANT-1", "Box")

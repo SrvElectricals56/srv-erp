@@ -1,4 +1,5 @@
 import frappe
+from erpnext.stock.get_item_details import get_conversion_factor
 from frappe import _
 from frappe.utils import flt, get_datetime
 
@@ -58,10 +59,9 @@ def calculate_costs(item_expense, inward_qty, conversion_factor):
 
 	divisor = template_qty * conversion_factor
 	components = []
-	template_total = 0
+	template_total = flt(item_expense.total_cost, 6)
 	for row in item_expense.get("expense") or []:
 		component_total = flt(row.exp_amount, 9)
-		template_total += component_total
 		amount = flt(component_total / divisor * inward_qty, 6)
 		components.append(
 			{
@@ -77,6 +77,12 @@ def calculate_costs(item_expense, inward_qty, conversion_factor):
 		"total_cost": flt(unit_cost * inward_qty, 6),
 		"components": components,
 	}
+
+
+def get_item_expense_conversion_factor(item_code, expense_uom, stock_uom):
+	if expense_uom == stock_uom:
+		return 1
+	return flt(get_conversion_factor(item_code, expense_uom)["conversion_factor"])
 
 
 def capture_inward_costs(doc, method=None):
@@ -119,16 +125,8 @@ def capture_inward_costs(doc, method=None):
 			snapshot_data["note"] = _("The selected Item Expense must specify a UOM.")
 		else:
 			stock_uom = snapshot_data["stock_uom"]
-			conversion_factor = (
-				1
-				if item_expense.uom == stock_uom
-				else flt(
-					frappe.db.get_value(
-						"UOM Conversion Detail",
-						{"parent": row.item_code, "uom": item_expense.uom},
-						"conversion_factor",
-					)
-				)
+			conversion_factor = get_item_expense_conversion_factor(
+				row.item_code, item_expense.uom, stock_uom
 			)
 			costs = calculate_costs(item_expense, qty, conversion_factor)
 			if costs is None:

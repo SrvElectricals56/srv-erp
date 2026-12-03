@@ -12,49 +12,37 @@
         {
             "fieldname": "from_date",
             "fieldtype": "Date",
-            "label": "From Date",
-            "mandatory": 0,
-            "wildcard_filter": 0
+            "label": "From Date"
         },
         {
             "fieldname": "to_date",
             "fieldtype": "Date",
-            "label": "To Date",
-            "mandatory": 0,
-            "wildcard_filter": 0
+            "label": "To Date"
         },
         {
             "fieldname": "company",
             "fieldtype": "Link",
             "label": "Company",
-            "mandatory": 0,
-            "options": "Company",
-            "wildcard_filter": 0
+            "options": "Company"
         },
         {
             "fieldname": "item_code",
             "fieldtype": "Link",
             "label": "Item",
-            "mandatory": 0,
-            "options": "Item",
-            "wildcard_filter": 0
+            "options": "Item"
         },
         {
             "fieldname": "source_document_type",
             "fieldtype": "Select",
             "label": "Voucher Type",
-            "mandatory": 0,
-            "options": "\nStock Entry\nPurchase Receipt\nStock Reconciliation",
-            "wildcard_filter": 0
+            "options": "\nStock Entry\nPurchase Receipt\nStock Reconciliation"
         },
         {
             "default": "Active",
             "fieldname": "source_status",
             "fieldtype": "Select",
             "label": "Source Status",
-            "mandatory": 0,
-            "options": "Active\nCancelled\nAll",
-            "wildcard_filter": 0
+            "options": "Active\nCancelled\nAll"
         }
     ],
     "idx": 0,
@@ -65,7 +53,7 @@
     "module": "Srv Erp",
     "name": "Item Cost Analysis",
     "owner": "Administrator",
-    "prepared_report": 0,
+    "prepared_report": 1,
     "ref_doctype": "Item Expense Snapshot",
     "report_name": "Item Cost Analysis",
     "report_type": "Script Report",
