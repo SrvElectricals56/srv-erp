@@ -565,7 +565,6 @@ function apply_order_discount_total(frm, total) {
 		frm.doc[sales_order_discount_total_field] = total;
 		frm.refresh_field(sales_order_discount_total_field);
 	}
-	copy_discount_to_items(frm, total);
 	render_order_discount_breakdown(frm);
 }
 

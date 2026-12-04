@@ -20,7 +20,7 @@ def validate_sales_order_discounts(doc, method=None):
 	if doc.doctype != "Sales Order":
 		return
 
-	sync_order_discount_table(doc)
+	# sync_order_discount_table(doc)
 
 	for row in doc.get("items") or []:
 		validate_discount_percentage(row)
@@ -38,43 +38,43 @@ def has_document_field(doc, fieldname):
 	except TypeError:
 		return False
 
+# ANMOL: Unecessary to add total discount in item table discount column
+# def get_order_discount_percentage(doc):
+# 	"""Return the additive percentage represented by the order discount rows."""
+# 	total = 0.0
+# 	for row in doc.get(ORDER_DISCOUNT_TABLE_FIELD) or []:
+# 		percentage = flt(row.get(ORDER_DISCOUNT_PERCENTAGE_FIELD))
+# 		if percentage < 0 or percentage > 100:
+# 			frappe.throw(
+# 				_("Discount row {0}: Discount Amount (%) must be between 0 and 100.").format(
+# 					row.idx
+# 				),
+# 				frappe.ValidationError,
+# 			)
+# 		total += percentage
 
-def get_order_discount_percentage(doc):
-	"""Return the additive percentage represented by the order discount rows."""
-	total = 0.0
-	for row in doc.get(ORDER_DISCOUNT_TABLE_FIELD) or []:
-		percentage = flt(row.get(ORDER_DISCOUNT_PERCENTAGE_FIELD))
-		if percentage < 0 or percentage > 100:
-			frappe.throw(
-				_("Discount row {0}: Discount Amount (%) must be between 0 and 100.").format(
-					row.idx
-				),
-				frappe.ValidationError,
-			)
-		total += percentage
-
-	if total > 100:
-		frappe.throw(
-			_("Total discount from all Discount rows cannot exceed 100%."),
-			frappe.ValidationError,
-		)
-	return total
+# 	if total > 100:
+# 		frappe.throw(
+# 			_("Total discount from all Discount rows cannot exceed 100%."),
+# 			frappe.ValidationError,
+# 		)
+# 	return total
 
 
-def sync_order_discount_table(doc):
-	"""Apply the Discount table total through the existing per-item rate engine."""
-	if not has_document_field(doc, ORDER_DISCOUNT_TABLE_FIELD):
-		return None
+# def sync_order_discount_table(doc):
+# 	"""Apply the Discount table total through the existing per-item rate engine."""
+# 	if not has_document_field(doc, ORDER_DISCOUNT_TABLE_FIELD):
+# 		return None
 
-	total = get_order_discount_percentage(doc)
-	if has_document_field(doc, LEGACY_ORDER_DISCOUNT_FIELD):
-		set_row_value(doc, LEGACY_ORDER_DISCOUNT_FIELD, total)
-	if has_document_field(doc, ORDER_DISCOUNT_TOTAL_FIELD):
-		set_row_value(doc, ORDER_DISCOUNT_TOTAL_FIELD, total)
+# 	total = get_order_discount_percentage(doc)
+# 	if has_document_field(doc, LEGACY_ORDER_DISCOUNT_FIELD):
+# 		set_row_value(doc, LEGACY_ORDER_DISCOUNT_FIELD, total)
+# 	if has_document_field(doc, ORDER_DISCOUNT_TOTAL_FIELD):
+# 		set_row_value(doc, ORDER_DISCOUNT_TOTAL_FIELD, total)
 
-	for row in doc.get("items") or []:
-		set_row_value(row, CUSTOM_DISCOUNT_FIELD, total)
-	return total
+# 	for row in doc.get("items") or []:
+# 		set_row_value(row, CUSTOM_DISCOUNT_FIELD, total)
+# 	return total
 
 
 def validate_discount_percentage(row):
