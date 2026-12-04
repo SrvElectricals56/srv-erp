@@ -36,6 +36,7 @@ app_include_css = [
 ]
 app_include_js = [
 	"erp_shortcuts.bundle.js",
+	"/assets/srv_erp/js/home_dashboard.js?v=20261204-6",
 	"/assets/srv_erp/js/home_collections.js?v=20261121-4",
 	"/assets/srv_erp/js/salesperson_home.js?v=20261123-1",
 	"/assets/srv_erp/js/sales_person_defaults.js",
@@ -47,6 +48,7 @@ app_include_js = [
 ]
 
 boot_session = [
+	"srv_erp.home_dashboard.add_access_to_boot",
 	"srv_erp.smart_dsr.access.add_access_to_boot",
 	"srv_erp.overdues_permissions.add_access_to_boot",
 	"srv_erp.smart_dsr.home.boot_session",
