@@ -89,7 +89,7 @@ doctype_js = {
 	"Item Expense": "public/js/item_expense.js",
 		"Sales Order": [
 		"public/js/sales_order.js",
-		"public/js/sales_order_autosave.js",
+		"public/js/sales_order_leave_guard.js",
 		"public/smart_dsr/sales_order_return.js",
 	],
 	"Purchase Receipt": [

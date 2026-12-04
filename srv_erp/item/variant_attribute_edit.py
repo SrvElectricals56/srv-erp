@@ -26,26 +26,26 @@ class EditableVariantItem(Item):
 
 	def validate_variant_attributes(self):
 		super().validate_variant_attributes()
-		if self.is_new() or not self.variant_of or self.variant_based_on != "Item Attribute":
-			return
-		if self.is_child_table_same("attributes"):
-			return
-		previous = self.get_doc_before_save()
-		if not {row.attribute for row in previous.attributes}.issubset(
-			{row.attribute for row in self.attributes}
-		):
-			frappe.throw(_("Existing variant attributes cannot be removed."))
-		args = {row.attribute: row.attribute_value for row in self.attributes}
-		if any(value is None or not str(value).strip() for value in args.values()):
-			frappe.throw(_("A value is required for each variant attribute."))
-		validate_item_variant_attributes(self, args)
-		existing = get_variant(self.variant_of, args, self.name)
-		if existing:
-			frappe.throw(
-				_("Item variant {0} exists with same attributes").format(existing), ItemVariantExistsError
-			)
-		for row in self.attributes:
-			row.variant_of = self.variant_of
+		# if self.is_new() or not self.variant_of or self.variant_based_on != "Item Attribute":
+		# 	return
+		# if self.is_child_table_same("attributes"):
+		# 	return
+		# previous = self.get_doc_before_save()
+		# if not {row.attribute for row in previous.attributes}.issubset(
+		# 	{row.attribute for row in self.attributes}
+		# ):
+		# 	frappe.throw(_("Existing variant attributes cannot be removed."))
+		# args = {row.attribute: row.attribute_value for row in self.attributes}
+		# if any(value is None or not str(value).strip() for value in args.values()):
+		# 	frappe.throw(_("A value is required for each variant attribute."))
+		# validate_item_variant_attributes(self, args)
+		# existing = get_variant(self.variant_of, args, self.name)
+		# if existing:
+		# 	frappe.throw(
+		# 		_("Item variant {0} exists with same attributes").format(existing), ItemVariantExistsError
+		# 	)
+		# for row in self.attributes:
+		# 	row.variant_of = self.variant_of
 
 
 def sync_variant_signature(doc, method=None):
