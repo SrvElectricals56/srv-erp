@@ -20,6 +20,7 @@ from srv_erp.production.setup import ensure_roles as ensure_production_roles
 from srv_erp.production.setup import setup_production
 from srv_erp.selling.sales_order_attributes import create_sales_order_attribute_custom_fields
 from srv_erp.selling.sales_order_discount import (
+	configure_sales_order_discount_table,
 	configure_order_local_discount_defaults,
 	set_sales_order_item_discount_grid_columns,
 )
@@ -60,6 +61,7 @@ def after_install():
 	create_maximum_stock_custom_fields()
 	configure_tree_group_list_filters()
 	set_sales_order_item_discount_grid_columns()
+	configure_sales_order_discount_table()
 	configure_order_local_discount_defaults()
 	set_sales_order_ui_defaults()
 	configure_sales_order_note_fields()
@@ -99,6 +101,7 @@ def after_migrate():
 	create_maximum_stock_custom_fields()
 	configure_tree_group_list_filters()
 	set_sales_order_item_discount_grid_columns()
+	configure_sales_order_discount_table()
 	configure_order_local_discount_defaults()
 	set_sales_order_ui_defaults()
 	configure_sales_order_note_fields()
