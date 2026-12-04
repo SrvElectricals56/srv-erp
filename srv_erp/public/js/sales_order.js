@@ -585,10 +585,10 @@ function user_cannot_self_approve(frm) {
 }
 
 function refresh_sales_order_item_approval_indicator(frm) {
-	// Draft preparation and autosaves stay quiet. Show approval guidance once
-	// the user has explicitly sent the saved order for review.
-	if (!frm.doc.custom_order_sent_for_review) 
+	if (frm.is_new() || frm.is_dirty()) {
+		frm.page.set_indicator(__("Not Saved"), "orange");
 		return;
+	}
 	if (frm.doc.docstatus !== 0) {
 		return;
 	}
@@ -686,11 +686,17 @@ async function apply_brand_schedule_delivery_date(frm) {
 	}
 }
 
+function setup_sales_order_delivery_date_requirement(frm) {
+	frm.set_df_property("delivery_date", "reqd", 1);
+	frm.refresh_field("delivery_date");
+}
+
 frappe.ui.form.on("Sales Order", {
 	setup(frm) {
 		setup_sales_order_brand_filter(frm);
 	},
 	onload(frm) {
+		setup_sales_order_delivery_date_requirement(frm);
 		frm.__srv_hide_fully_delivered_items = false;
 		setup_delivery_item_filter(frm);
 		setup_sales_order_brand_filter(frm);
@@ -703,6 +709,7 @@ frappe.ui.form.on("Sales Order", {
 		copy_discount_to_items(frm);
 	},
 	refresh(frm) {
+		setup_sales_order_delivery_date_requirement(frm);
 		setup_sales_order_productivity_actions(frm);
 		refresh_closed_sales_order_indicator(frm);
 		refresh_sales_order_item_approval_indicator(frm);
@@ -713,7 +720,7 @@ frappe.ui.form.on("Sales Order", {
 		refresh_sales_order_items_grid(frm);
 		add_delivery_item_filter_button(frm);
 	},
-	srv_order_review_ready(frm) {
+	after_save(frm) {
 		refresh_sales_order_item_approval_indicator(frm);
 	},
 
@@ -742,6 +749,8 @@ frappe.ui.form.on("Sales Order Item", {
 	},
 
 	async item_code(frm, cdt, cdn) {
+		const row = locals[cdt][cdn];
+		if (!row?.item_code) return;
 		await validate_item_varient_brand(frm, cdt, cdn);
 		set_item_attribute_defaults(frm, cdt, cdn);
 		frappe.after_ajax(() => {
