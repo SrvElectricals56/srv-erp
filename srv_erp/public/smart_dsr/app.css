@@ -831,3 +831,9 @@ body {
 #smart-dsr .party-customer-dropdown small { display: block; }
 #smart-dsr .party-items-filters > label { margin-bottom: 0; }
 @media(min-width:1100px) { #smart-dsr .party-items-filters { display: grid; grid-template-columns: 1.4fr 1fr 1.5fr 1fr 1fr 1fr; } #smart-dsr .party-items-actions { grid-column: 1 / -1; } }
+
+#smart-dsr .dsr-required { color: var(--red-600, #c62828); }
+
+#smart-dsr .duty-validation ul { margin: 16px 0 24px; padding-left: 24px; }
+#smart-dsr .duty-validation li { margin: 12px 0; line-height: 1.5; }
+#smart-dsr .duty-validation li::marker { color: var(--red-600, #c62828); }
