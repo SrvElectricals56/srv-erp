@@ -48,3 +48,70 @@ powershell -ExecutionPolicy Bypass -File ../erpnext-tally-connector/tally_plugin
 
 Installation, security, and operating instructions are in
 `apps/erpnext-tally-connector/tally_plugin/README.md`.
+
+
+# Fix MariaDB SSL Authentication Error
+
+## Problem
+
+MariaDB CLI and `bench mariadb` fail with:
+
+```bash
+ERROR 2026 (HY000): TLS/SSL error: SSL is required, but the server does not support it
+```
+
+The MariaDB client attempts an SSL connection, but the MariaDB server does not support SSL.
+
+## Temporary Fix
+
+Connect using `--skip-ssl`:
+
+```bash
+mariadb --skip-ssl -h mariadb -u root -p
+```
+
+## Permanent Fix
+
+Configure the MariaDB client to disable SSL by default.
+
+Create a configuration file:
+
+```bash
+/etc/mysql/mariadb.conf.d/99-disable-ssl.cnf
+```
+
+Add:
+
+```ini
+[client]
+skip-ssl
+```
+
+Alternatively, use Docker Compose to mount the configuration file:
+
+```yaml
+services:
+  frappe:
+    volumes:
+      - ./config/mariadb-client.cnf:/etc/mysql/conf.d/99-disable-ssl.cnf:ro
+```
+
+Host file `config/mariadb-client.cnf`:
+
+```ini
+[client]
+skip-ssl
+```
+
+## Verify
+
+Run:
+
+```bash
+mariadb -h mariadb -u root -p
+bench mariadb
+```
+
+Both commands should connect without requiring `--skip-ssl`.
+
+**Note:** Mounting the configuration file ensures the fix persists when the Frappe container is recreated.
