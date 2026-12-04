@@ -20,14 +20,14 @@ const fs = require("fs"),
       route.fulfill({
         contentType: "text/html",
         body: '<div id="actions"></div><div id="wrapper"></div>',
-      })
+      }),
     );
     await page.goto("http://localhost/overdues-test");
     await page.addScriptTag({
       path: bench + "/apps/frappe/frappe/public/js/lib/jquery/jquery.min.js",
     });
     const assets = JSON.parse(
-      fs.readFileSync(bench + "/sites/assets/assets.json", "utf8")
+      fs.readFileSync(bench + "/sites/assets/assets.json", "utf8"),
     );
     await page.addStyleTag({
       path: bench + "/sites" + assets["desk.bundle.css"],
@@ -47,7 +47,7 @@ const fs = require("fs"),
               ">": "&gt;",
               '"': "&quot;",
               "'": "&#39;",
-            }[c])
+            })[c],
         );
       window.fixture = [];
       for (let i = 1; i <= 31; i++) {
@@ -100,7 +100,7 @@ const fs = require("fs"),
       });
       function control({ parent, df }) {
         const $wrapper = $('<div class="frappe-control"></div>').appendTo(
-          parent
+          parent,
         );
         if (df.fieldtype === "Button") {
           $("<button></button>")
@@ -112,7 +112,7 @@ const fs = require("fs"),
         if (df.fieldtype === "HTML") return { df, $wrapper };
         const $label = $("<label></label>").text(df.label).appendTo($wrapper);
         const $input = $(
-          df.fieldtype === "Select" ? "<select></select>" : "<input>"
+          df.fieldtype === "Select" ? "<select></select>" : "<input>",
         )
           .attr({ "aria-label": df.label, "data-fieldname": df.fieldname })
           .appendTo($label);
@@ -120,7 +120,7 @@ const fs = require("fs"),
           df.options
             .split("\n")
             .forEach((text) =>
-              $("<option></option>").text(text).appendTo($input)
+              $("<option></option>").text(text).appendTo($input),
             );
         if (df.default !== undefined) $input.val(df.default);
         const instance = {
@@ -267,7 +267,7 @@ const fs = require("fs"),
             let remaining = Number(args.amount);
             for (const row of window.fixture
               .filter(
-                (row) => row.customer === args.customer && row.outstanding > 0
+                (row) => row.customer === args.customer && row.outstanding > 0,
               )
               .sort((a, b) => a.due_date.localeCompare(b.due_date))) {
               const applied = Math.min(remaining, row.outstanding);
@@ -292,10 +292,10 @@ const fs = require("fs"),
               0,
               (Date.parse(frappe.datetime.get_today()) -
                 Date.parse(values.due_date)) /
-                86400000
+                86400000,
             );
             const party = window.fixture.find(
-              (row) => row.customer === values.customer
+              (row) => row.customer === values.customer,
             );
             window.fixture.push({
               ...party,
@@ -320,7 +320,7 @@ const fs = require("fs"),
             throw Error("fixture refresh failure");
           }
           const rows = window.fixture.filter(
-            (row) => !args.customer || row.customer === args.customer
+            (row) => !args.customer || row.customer === args.customer,
           );
           return {
             message: {
@@ -330,7 +330,7 @@ const fs = require("fs"),
               currency: "INR",
               generated_at: "2026-11-19 10:00:00",
               can_create: !window.banCreate,
-              can_receive: true,
+              can_receive: !window.banReceive,
               can_export: true,
               can_print: true,
             },
@@ -349,14 +349,14 @@ const fs = require("fs"),
     });
     await page.addScriptTag({ path: source + "/overdues.js" });
     await page.evaluate(() =>
-      frappe.pages.overdues.on_page_load(document.querySelector("#wrapper"))
+      frappe.pages.overdues.on_page_load(document.querySelector("#wrapper")),
     );
     const root = page.locator(".overdues-page");
     await root.locator("tbody tr").first().waitFor();
     assert.equal(await page.evaluate(() => window.missingDateCalls || 0), 0);
     assert.equal(
       await root.getByLabel("Ageing Date", { exact: true }).inputValue(),
-      "2026-11-19"
+      "2026-11-19",
     );
     assert.equal(await root.getByLabel("Company", { exact: true }).count(), 0);
     assert.equal(await page.evaluate(() => window.lastArgs.company), undefined);
@@ -369,7 +369,7 @@ const fs = require("fs"),
     assert.equal(await metric("Received").textContent(), "INR 1595.00");
     assert.equal(
       await metric("Remaining Balance").textContent(),
-      "INR 3180.00"
+      "INR 3180.00",
     );
     assert.equal(await metric("Overdue").textContent(), "INR 3150.00");
     assert.equal(await root.locator("tbody tr").count(), 25);
@@ -378,7 +378,7 @@ const fs = require("fs"),
         .locator("tbody")
         .getByRole("button", { name: "Add Received Amount", exact: true })
         .count(),
-      0
+      0,
     );
     await root.getByRole("button", { name: "Next", exact: true }).click();
     assert.equal(await root.locator("tbody tr").count(), 6);
@@ -396,20 +396,20 @@ const fs = require("fs"),
       await dialog
         .getByRole("link", { name: "DUE-1", exact: true })
         .getAttribute("href"),
-      "/app/dealer-overdue/DUE-1"
+      "/app/dealer-overdue/DUE-1",
     );
     await dialog
       .getByRole("button", { name: "Add Overdue", exact: true })
       .click();
     assert.equal(
       await dialog.getByLabel("Dealer / Party", { exact: true }).inputValue(),
-      "C-1"
+      "C-1",
     );
     await page.waitForFunction(
       () =>
         document.querySelector(
-          '[role="dialog"] [data-fieldname="sales_person"]'
-        ).value === "Allocated Sales Person"
+          '[role="dialog"] [data-fieldname="sales_person"]',
+        ).value === "Allocated Sales Person",
     );
     await dialog.getByLabel("Dealer / Party", { exact: true }).fill("C-2");
     await dialog
@@ -418,8 +418,8 @@ const fs = require("fs"),
     await page.waitForFunction(
       () =>
         document.querySelector(
-          '[role="dialog"] [data-fieldname="sales_person"]'
-        ).value === "Other Sales Person"
+          '[role="dialog"] [data-fieldname="sales_person"]',
+        ).value === "Other Sales Person",
     );
     await dialog.getByLabel("Dealer / Party", { exact: true }).fill("C-1");
     await dialog
@@ -428,8 +428,8 @@ const fs = require("fs"),
     await page.waitForFunction(
       () =>
         document.querySelector(
-          '[role="dialog"] [data-fieldname="sales_person"]'
-        ).value === "Allocated Sales Person"
+          '[role="dialog"] [data-fieldname="sales_person"]',
+        ).value === "Allocated Sales Person",
     );
     await dialog.getByLabel("Total Amount", { exact: true }).fill("200");
     await dialog.getByLabel("Amount Received", { exact: true }).fill("80");
@@ -446,11 +446,11 @@ const fs = require("fs"),
     await save.click();
     assert.equal(
       await dialog.getByLabel("Total Amount", { exact: true }).inputValue(),
-      "200"
+      "200",
     );
     await save.click();
     await page.waitForFunction(
-      () => window.lastAlert === "Manual overdue entry saved."
+      () => window.lastAlert === "Manual overdue entry saved.",
     );
     assert.equal(await dialog.count(), 1);
     for (const label of [
@@ -462,19 +462,19 @@ const fs = require("fs"),
     ])
       assert.equal(
         await dialog.getByLabel(label, { exact: true }).inputValue(),
-        ""
+        "",
       );
     assert.equal(
       await dialog.getByLabel("Amount Received", { exact: true }).inputValue(),
-      "0"
+      "0",
     );
     assert.equal(
       await dialog.getByLabel("Record Date", { exact: true }).inputValue(),
-      "2026-11-19"
+      "2026-11-19",
     );
     assert.equal(
       await dialog.getByLabel("Due Date", { exact: true }).inputValue(),
-      "2026-11-19"
+      "2026-11-19",
     );
 
     const calls = await page.evaluate(() => window.createCalls);
@@ -487,7 +487,7 @@ const fs = require("fs"),
     assert.equal(calls[1].values.reference_no, "MANUAL-REF");
     assert.equal(
       await metric("Remaining Balance").textContent(),
-      "INR 3300.00"
+      "INR 3300.00",
     );
     await dialog.getByLabel("Dealer / Party", { exact: true }).fill("C-2");
     await dialog.getByLabel("Total Amount", { exact: true }).fill("10");
@@ -496,7 +496,7 @@ const fs = require("fs"),
     await page.waitForFunction(() => window.createCalls.length === 3);
     assert.notEqual(
       await page.evaluate(() => window.createCalls[2].request_key),
-      calls[1].request_key
+      calls[1].request_key,
     );
     await dialog.evaluate((el) => el.remove());
 
@@ -538,18 +538,18 @@ const fs = require("fs"),
     for (const label of ["Manual Register", "Export CSV", "Print"]) {
       assert.equal(
         await page.getByRole("button", { name: label, exact: true }).count(),
-        0
+        0,
       );
     }
     await page.setViewportSize({ width: 390, height: 844 });
     assert.equal(
       await root.evaluate((el) => el.scrollWidth > el.clientWidth),
-      false
+      false,
     );
     const beforeReceipt = await page.evaluate(() =>
       window.fixture
         .filter((row) => row.customer === "C-1")
-        .reduce((sum, row) => sum + row.outstanding, 0)
+        .reduce((sum, row) => sum + row.outstanding, 0),
     );
     await page
       .locator("#actions")
@@ -566,14 +566,15 @@ const fs = require("fs"),
       .click();
     assert.equal(
       await dialog.getByLabel("Received Amount", { exact: true }).inputValue(),
-      "50"
+      "50",
     );
     await dialog
       .getByRole("button", { name: "Save Received Amount", exact: true })
       .click();
     await page.waitForFunction(
       () =>
-        window.lastAlert === "Received amount saved and dealer balance updated."
+        window.lastAlert ===
+        "Received amount saved and dealer balance updated.",
     );
     assert.equal(await dialog.count(), 1);
     for (const label of [
@@ -584,25 +585,25 @@ const fs = require("fs"),
     ])
       assert.equal(
         await dialog.getByLabel(label, { exact: true }).inputValue(),
-        ""
+        "",
       );
     assert.equal(
       await dialog.getByLabel("Received Date", { exact: true }).inputValue(),
-      "2026-11-19"
+      "2026-11-19",
     );
     assert.equal(
       await page
         .locator("#actions")
         .getByRole("button", { name: "Add Received Amount", exact: true })
         .evaluate((el) => el.classList.contains("btn-primary")),
-      true
+      true,
     );
 
     assert.equal(
       Number(
-        (await metric("Remaining Balance").textContent()).replace("INR ", "")
+        (await metric("Remaining Balance").textContent()).replace("INR ", ""),
       ),
-      beforeReceipt - 50
+      beforeReceipt - 50,
     );
     const receiptCalls = await page.evaluate(() => window.receiptCalls);
     assert.equal(receiptCalls.length, 2);
@@ -616,7 +617,7 @@ const fs = require("fs"),
     await page.waitForFunction(() => window.receiptCalls.length === 3);
     assert.notEqual(
       await page.evaluate(() => window.receiptCalls[2].request_key),
-      receiptCalls[1].request_key
+      receiptCalls[1].request_key,
     );
     await dialog.evaluate((el) => el.remove());
 
@@ -624,7 +625,20 @@ const fs = require("fs"),
     await page.getByRole("button", { name: "Refresh", exact: true }).click();
     await page.waitForFunction(
       () =>
-        document.querySelector("#wrapper").overdues.data?.can_create === false
+        document.querySelector("#wrapper").overdues.data?.can_create === false,
+    );
+    await page.evaluate(() => (window.banReceive = true));
+    await page.getByRole("button", { name: "Refresh", exact: true }).click();
+    await page.waitForFunction(
+      () =>
+        document.querySelector("#wrapper").overdues.data?.can_receive === false,
+    );
+    assert.equal(
+      await page
+        .locator("#actions")
+        .getByRole("button", { name: "Add Received Amount", exact: true })
+        .isVisible(),
+      false,
     );
     const addButton = page
       .locator("#actions")
@@ -633,7 +647,7 @@ const fs = require("fs"),
       await addButton.click();
       assert.match(
         await page.evaluate(() => window.lastMessage),
-        /permission to create/
+        /permission to create/,
       );
     }
     assert.equal(await dialog.count(), 0);
@@ -647,7 +661,7 @@ const fs = require("fs"),
     assert.equal(await root.locator(".overdues-summary").textContent(), "");
     assert.deepEqual(errors, []);
     console.log(
-      "PASS: manual entry, save retry, balances, paid and pending records, ageing, filters, pagination, receipt button label, simplified toolbar, permissions and refresh. Frappe/API fixtures."
+      "PASS: manual entry, save retry, balances, paid and pending records, ageing, filters, pagination, receipt button label, simplified toolbar, permissions and refresh. Frappe/API fixtures.",
     );
   } finally {
     await browser.close();

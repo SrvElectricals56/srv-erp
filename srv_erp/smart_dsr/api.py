@@ -18,6 +18,7 @@ from zoneinfo import ZoneInfo
 import frappe
 from frappe.utils import cint, flt, get_datetime, getdate, now_datetime
 
+from .access import SALES_ACCESS_ROLES
 from .admin_permissions import is_admin, require_finance
 from .file import store_private_photo
 from .policy import (
@@ -406,8 +407,8 @@ def vehicle_validation_error(vehicle):
 def prepare_vehicle_allocation(account, vehicle=None):
 	"""One current vehicle per salesperson; completed duty snapshots remain intact."""
 	account_for(account, lock=True)
-	if not {"Sales Person", "Sales Manager"}.intersection(frappe.get_roles(account)):
-		frappe.throw("Allocate the vehicle to a Sales Person or Sales Manager.")
+	if not SALES_ACCESS_ROLES.intersection(frappe.get_roles(account)):
+		frappe.throw("Allocate the vehicle to a User with Smart DSR, Sales Person or Sales Manager access.")
 	if vehicle:
 		frappe.db.get_value("DSR Vehicle", vehicle, "name", for_update=True)
 	if vehicle and frappe.db.exists(

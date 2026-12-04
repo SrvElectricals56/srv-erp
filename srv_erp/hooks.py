@@ -42,11 +42,13 @@ app_include_js = [
 	"/assets/srv_erp/js/customer_quick_entry.js?v=20261127-customer-personal-dates-2",
 	"/assets/srv_erp/js/dynamic_item_request.js",
 	"grid_overrides.bundle.js",
-	"/assets/srv_erp/js/smart_dsr_search.js?v=20261123-1",
-	"/assets/srv_erp/js/overdues_cache.js?v=22",
+	"/assets/srv_erp/js/smart_dsr_search.js?v=20261130-role-access-1",
+	"/assets/srv_erp/js/overdues_cache.js?v=23",
 ]
 
 boot_session = [
+	"srv_erp.smart_dsr.access.add_access_to_boot",
+	"srv_erp.overdues_permissions.add_access_to_boot",
 	"srv_erp.smart_dsr.home.boot_session",
 	"srv_erp.smart_dsr.admin_permissions.add_admin_access_to_boot",
 	"srv_erp.grid_column_templates.add_grid_column_templates_to_boot",
@@ -87,7 +89,7 @@ doctype_js = {
 	"Item Expense": "public/js/item_expense.js",
 		"Sales Order": [
 		"public/js/sales_order.js",
-		"public/js/sales_order_autosave.js",
+		"public/js/sales_order_leave_guard.js",
 		"public/smart_dsr/sales_order_return.js",
 	],
 	"Purchase Receipt": [
@@ -179,8 +181,14 @@ doctype_list_js = {
 # Installation
 # ------------
 
+# Deliver due occasion reminders when a new authenticated session starts.
+on_session_creation = "srv_erp.user_occasions.on_session_creation"
+
 # before_install = "srv_erp.install.before_install"
-after_install = "srv_erp.install.after_install"
+after_install = [
+	"srv_erp.install.after_install",
+	"srv_erp.user_email_verification.setup_email_verification",
+]
 before_migrate = "srv_erp.install.before_migrate"
 after_migrate = ["srv_erp.install.after_migrate"]
 
@@ -378,6 +386,8 @@ scheduler_events = {
 # 	],
 # }
 
+scheduler_events["daily"].append("srv_erp.user_occasions.send_user_occasion_reminders")
+
 # Testing
 # -------
 
@@ -522,3 +532,8 @@ doc_events["User"] = {
 
 # Scope login landing and Desk home to Sales Person users only.
 after_request = ["srv_erp.smart_dsr.home.login_home"]
+# Verify ownership of the email before a new User is inserted.
+app_include_js.append("/assets/srv_erp/js/user_email_verification.js?v=20261203-user-audit-1")
+doc_events["User"]["before_insert"] = "srv_erp.user_email_verification.validate_new_user"
+
+after_migrate.append("srv_erp.user_email_verification.setup_email_verification")

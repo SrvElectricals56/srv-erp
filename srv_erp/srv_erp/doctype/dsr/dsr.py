@@ -69,6 +69,7 @@ class DSR(Document):
 		visits: DF.Table[DSRTownVisit]
 
 	def validate(self) -> None:
+		self.validate_admin_closing_adjustment()
 		if self.get("smart_dsr") or (
 			self.get_doc_before_save() and self.get_doc_before_save().get("smart_dsr")
 		):
@@ -90,6 +91,7 @@ class DSR(Document):
 		validate_dsr_submission_deadline(self)
 
 	def before_update_after_submit(self) -> None:
+		self.validate_admin_closing_adjustment()
 		if self.get("smart_dsr"):
 			self.validate_smart_dsr()
 			return
@@ -133,6 +135,14 @@ class DSR(Document):
 		fuel_amount = flt(self.amount_paid) if self.fuel_added else 0
 		self.total_amount = flt(self.amount_for_travel) + expense_amount + fuel_amount
 
+	def validate_admin_closing_adjustment(self) -> None:
+		previous = self.get_doc_before_save()
+		before = flt(previous.get("admin_closing_adjustment")) if previous else 0
+		if flt(self.get("admin_closing_adjustment")) != before:
+			from srv_erp.smart_dsr.admin_permissions import require_admin
+
+			require_admin()
+
 	def set_daily_balance(self) -> None:
 		precision = self.precision("closing_balance")
 		collected = 0
@@ -148,7 +158,11 @@ class DSR(Document):
 		)
 		self.fuel_expenses_total = flt(self.amount_paid, precision) if self.fuel_added else 0
 		self.closing_balance = flt(
-			flt(self.opening_balance) + collected - self.daily_expenses_total - self.fuel_expenses_total,
+			flt(self.opening_balance)
+			+ collected
+			- self.daily_expenses_total
+			- self.fuel_expenses_total
+			+ flt(self.get("admin_closing_adjustment")),
 			precision,
 		)
 
@@ -206,6 +220,10 @@ class DSR(Document):
 			)
 
 	def on_trash(self):
+		from srv_erp.smart_dsr.admin_permissions import is_admin
+
+		if self.flags.smart_dsr_admin_delete and is_admin():
+			return
 		if self.get("smart_dsr"):
 			frappe.throw("Smart DSR financial audit records cannot be deleted.", frappe.PermissionError)
 
@@ -280,7 +298,9 @@ class DSR(Document):
 	def validate_audit_permissions(self) -> None:
 		if not self.audit_fields_changed():
 			return
-		if not AUDIT_ROLES.intersection(frappe.get_roles()):
+		from srv_erp.smart_dsr.admin_permissions import is_admin
+
+		if not is_admin() and not AUDIT_ROLES.intersection(frappe.get_roles()):
 			frappe.throw(
 				_("Only a payment auditor or manager can update DSR payment audit fields."),
 				frappe.PermissionError,

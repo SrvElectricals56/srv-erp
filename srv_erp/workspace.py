@@ -21,6 +21,7 @@ HOME_ALERTS_SHORTCUTS = (
 LEGACY_ALERTS_SHORTCUTS = {"Notifications"}
 
 HOME_WORKSPACE_SHORTCUTS = (
+	
 	("Item", "DocType", "Item"),
 	("Customer", "DocType", "Customer"),
 	("Supplier", "DocType", "Supplier"),
