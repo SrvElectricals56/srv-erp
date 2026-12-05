@@ -26,7 +26,7 @@ def configure_sales_order_note_fields():
 					"collapsible": 1,
 					"fieldname": "srv_order_notes_section",
 					"fieldtype": "Section Break",
-					"insert_after": "items",
+					"insert_after": "srv_discounts",
 					"label": "Order Notes",
 				},
 				{
