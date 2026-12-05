@@ -32,12 +32,12 @@ required_apps = ["erpnext", "express_tally"]
 # include js, css files in header of desk.html
 app_include_css = [
 	"/assets/srv_erp/css/srv_erp.css",
-	"/assets/srv_erp/css/salesperson_home.css?v=20261121-14",
+	"/assets/srv_erp/css/salesperson_home.css?v=20261204-2",
 ]
 app_include_js = [
 	"erp_shortcuts.bundle.js",
 	"/assets/srv_erp/js/home_collections.js?v=20261121-4",
-	"/assets/srv_erp/js/salesperson_home.js?v=20261123-1",
+	"/assets/srv_erp/js/salesperson_home.js?v=20261204-5",
 	"/assets/srv_erp/js/sales_person_defaults.js",
 	"/assets/srv_erp/js/customer_quick_entry.js?v=20261127-customer-personal-dates-2",
 	"/assets/srv_erp/js/dynamic_item_request.js",
@@ -245,7 +245,10 @@ after_migrate = ["srv_erp.install.after_migrate"]
 doc_events = {
 	"DocShare": {"validate": "srv_erp.production.permissions.prevent_production_sharing"},
 	"Customer": {
-		"before_validate": "srv_erp.customer.customer.validate_customer_group_required",
+		"before_validate": [
+			"srv_erp.customer.salesperson_access.assign_new_customer",
+			"srv_erp.customer.customer.validate_customer_group_required",
+		],
 		"validate": [
 			"srv_erp.customer.customer.validate_unique_gstin",
 			"srv_erp.customer.customer.validate_customer_personal_dates",
@@ -485,6 +488,7 @@ override_whitelisted_methods = {
 
 # Production ownership restrictions apply to lists, calendar feeds and direct documents.
 permission_query_conditions = {
+	"Customer": "srv_erp.customer.salesperson_access.query",
 	"SRV Production Schedule": "srv_erp.production.permissions.schedule_query",
 	"SRV Production Assignment": "srv_erp.production.permissions.assignment_query",
 	"SRV Production Entry": "srv_erp.production.permissions.entry_query",
@@ -493,6 +497,7 @@ permission_query_conditions = {
 	"SRV Production Entry Item": "srv_erp.production.permissions.entry_item_query",
 }
 has_permission = {
+	"Customer": "srv_erp.customer.salesperson_access.permission",
 	"SRV Production Schedule": "srv_erp.production.permissions.schedule_permission",
 	"SRV Production Assignment": "srv_erp.production.permissions.assignment_permission",
 	"SRV Production Entry": "srv_erp.production.permissions.entry_permission",

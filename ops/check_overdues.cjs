@@ -59,7 +59,7 @@ const fs = require("fs"),
           voucher_no: "DUE-" + i,
           voucher_type: "Dealer Overdue",
           reference_no: "REF-" + i,
-          posting_date: "2026-09-01",
+          posting_date: i === 1 ? "2026-07-01" : "2026-09-01",
           due_date: i === 1 ? "2026-07-12" : "2026-10-01",
           days_overdue: i === 1 ? 130 : 49,
           amount: 150,
@@ -91,6 +91,7 @@ const fs = require("fs"),
         ...dealer,
         voucher_no: "DUE-34",
         reference_no: "DUE-TODAY",
+        posting_date: "2026-11-19",
         amount: 30,
         paid: 0,
         outstanding: 30,
@@ -513,6 +514,17 @@ const fs = require("fs"),
     assert.match(await root.locator("tbody").innerText(), /SETTLED/);
     await balanceStatus.selectOption("Pending");
     assert.match(await root.locator("tbody").innerText(), /DUE-TODAY/);
+    await balanceStatus.selectOption("All entries");
+    const recent = root.locator('[data-bucket="1–30"]');
+    assert.match(await recent.innerText(), /Remaining amount\s+INR 150.00/);
+    assert.match(await recent.innerText(), /Overdue pending\s+INR 120.00/);
+    await recent.click();
+    assert.equal(await root.locator("tbody tr").count(), 2);
+    assert.match(await root.locator("tbody").innerText(), /DUE-TODAY/);
+    await balanceStatus.selectOption("Pending");
+    assert.equal(await root.locator("tbody tr").count(), 1);
+    assert.match(await recent.innerText(), /Remaining amount\s+INR 30.00/);
+    assert.match(await recent.innerText(), /Overdue pending\s+INR 0.00/);
     await balanceStatus.selectOption("All entries");
     await root.getByRole("button", { name: /120\+ days/ }).click();
     assert.equal(await root.locator("tbody tr").count(), 2);

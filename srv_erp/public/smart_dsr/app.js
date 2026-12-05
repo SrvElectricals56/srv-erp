@@ -71,8 +71,9 @@
 		`<button type="button" class="${cls}" data-action="${action}" ${
 			disabled ? "disabled" : ""
 		}>${text}</button>`;
+	const requiredMark = ' <span class="dsr-required" aria-hidden="true">*</span>';
 	const field = (label, name, type = "text", attrs = "") =>
-		`<label>${label}<input name="${name}" type="${type}" ${attrs}></label>`;
+		`<label><span>${label}${/\brequired\b/.test(attrs) ? requiredMark : ""}</span><input name="${name}" type="${type}" ${attrs}></label>`;
 	function indianVehicleNumber(value) {
 		if (!/^[A-Za-z0-9\s-]+$/.test(value) || value.length > 30) return null;
 		const number = value.replace(/[\s-]/g, "").toUpperCase();
@@ -555,7 +556,7 @@
 			"odometer_reading",
 			"number",
 			'min="0" step="0.01" required'
-		)}<div data-odometer-camera></div><button type="button" data-open-odometer>${
+		)}<p>Live Meter Photo${requiredMark}</p><div data-odometer-camera></div><button type="button" data-open-odometer>${
 			phase === "start" ? "Upload Starting Meter Photo" : "Upload Ending Meter Photo"
 		}</button><p data-odometer-error role="alert" hidden></p></fieldset>`;
 	}
@@ -819,7 +820,7 @@
 				d.status === "Closed" ? button("Finalize DSR", "finalize", false, "primary") : ""
 			}</section>`;
 		const allocated = s.profile.vehicles?.[0];
-		return `<section class="panel"><div class="section-title"><h2>Duty ON / OFF</h2><span class="badge">● Duty OFF</span></div><form id="duty-form"><div class="form-grid"><div class="allocated-vehicle"><strong>Allocated Vehicle</strong><p>${esc(
+		return `<section class="panel"><div class="section-title"><h2>Duty ON / OFF</h2><span class="badge">● Duty OFF</span></div><form id="duty-form" novalidate><div class="form-grid"><div class="allocated-vehicle"><strong>Allocated Vehicle${requiredMark}</strong><p>${esc(
 			allocated?.registration_number || "No vehicle allocated"
 		)}</p><small>${esc(s.profile.employee_name)}</small>${
 			allocated?.validation_error
@@ -827,16 +828,16 @@
 				: ""
 		}<input type="hidden" name="vehicle" value="${esc(
 			allocated?.registration_number || ""
-		)}"><button type="button" data-add-vehicle>Add Vehicle</button></div><div class="duty-location"><strong>Current Location</strong><div data-duty-location role="status">Fetching your current location…</div><button type="button" data-refresh-location hidden>Retry Location</button></div>${odometerFields(
+		)}"><button type="button" data-add-vehicle>Add Vehicle</button></div><div class="duty-location"><strong>Current Location${requiredMark}</strong><div data-duty-location role="status">Fetching your current location…</div><button type="button" data-refresh-location hidden>Retry Location</button></div>${odometerFields(
 			"start"
-		)}</div><button class="primary" type="submit" id="start-duty" disabled>Duty ON</button><span class="hint"> GPS permission is required.</span></form><dialog id="vehicle-dialog"><form id="vehicle-form" method="dialog"><div class="section-title"><h3>Add Vehicle</h3><button type="button" data-cancel-vehicle aria-label="Close Add Vehicle">×</button></div><p>Salesperson: <strong>${esc(
+		)}</div><button class="primary" type="submit" id="start-duty">Duty ON</button><span class="hint"> GPS permission is required.</span></form><dialog id="vehicle-dialog"><form id="vehicle-form" method="dialog"><div class="section-title"><h3>Add Vehicle</h3><button type="button" data-cancel-vehicle aria-label="Close Add Vehicle">×</button></div><p>Salesperson: <strong>${esc(
 			s.profile.employee_name
 		)}</strong></p>${field(
 			"Vehicle Number",
 			"registration_number",
 			"text",
 			"required"
-		)}<label>Fuel Type<select name="fuel_type" required><option>Petrol</option><option>Diesel</option><option>CNG</option></select></label>${[
+		)}<label>Fuel Type${requiredMark}<select name="fuel_type" required><option>Petrol</option><option>Diesel</option><option>CNG</option></select></label>${[
 			["insurance", "Insurance"],
 			["puc", "PUC"],
 			["rc", "RC"],
@@ -844,7 +845,7 @@
 		]
 			.map(
 				([key, label]) =>
-					`<input type="hidden" name="${key}_available" value="0"><label class="dsr-checkbox-option"><input type="checkbox" name="${key}_available" value="1" required><span>${label} Available</span></label>`
+					`<input type="hidden" name="${key}_available" value="0"><label class="dsr-checkbox-option"><input type="checkbox" name="${key}_available" value="1" required><span>${label} Available${requiredMark}</span></label>`
 			)
 			.join("")}${field("Insurance Expiry (optional)", "insurance_expiry", "date")}${field(
 			"PUC Expiry (optional)",
@@ -1799,31 +1800,33 @@
 			overlay.hidden = true;
 		}
 	}
+	function showErrorPopup(messages, title = "Unable to complete action") {
+		let dialog = root.querySelector("#dsr-error-dialog");
+		if (!dialog) {
+			dialog = document.createElement("dialog");
+			dialog.id = "dsr-error-dialog";
+			dialog.setAttribute("aria-labelledby", "dsr-error-title");
+			dialog.setAttribute("aria-describedby", "dsr-error-details");
+			root.append(dialog);
+		}
+		dialog.onclose = null;
+		dialog.innerHTML = `<div class="section-title"><h2 id="dsr-error-title">${esc(title)}</h2><button type="button" data-error-close aria-label="Close">×</button></div><div id="dsr-error-details" class="duty-validation"><p>Please review the following:</p><ul>${messages
+			.map((message) => `<li>${esc(message)}</li>`)
+			.join("")}</ul></div><div class="actions"><button type="button" class="primary" data-error-ok autofocus>OK, Go Back</button></div>`;
+		dialog.querySelectorAll("[data-error-close], [data-error-ok]").forEach((button) => {
+			button.onclick = () => dialog.close();
+		});
+		if (!dialog.open) dialog.showModal();
+		return dialog;
+	}
 	function error(e) {
-		s.error = e.message || "Something went wrong. Please try again.";
-		let n = root.querySelector("#dsr-error");
-		if (!n) {
-			n = document.createElement("div");
-			n.id = "dsr-error";
-			n.setAttribute("role", "alert");
-		}
-		(root.querySelector("main") || root).prepend(n);
-		n.hidden = false;
-		n.textContent = s.error;
-		const dialog = root.querySelector("dialog[open]");
-		if (dialog) {
-			let banner = dialog.querySelector(".dsr-dialog-error");
-			if (!banner) {
-				banner = document.createElement("div");
-				banner.className = "dsr-dialog-error";
-				banner.setAttribute("role", "alert");
-				dialog.prepend(banner);
-			}
-			banner.textContent = s.error;
-			banner.hidden = false;
-			dialog.scrollTop = 0;
-		}
-		window.scrollTo({ top: 0, left: 0, behavior: "instant" });
+		s.error = e.name === "NotAllowedError"
+			? "Camera permission is blocked. Allow camera access for this site and try again."
+			: e.message || "Something went wrong. Please try again.";
+		root.querySelectorAll("#dsr-error, .dsr-dialog-error, p[role='alert']").forEach((node) => {
+			node.hidden = true;
+		});
+		showErrorPopup([s.error]);
 	}
 
 	async function run(fn, { loading = true } = {}) {
@@ -2517,19 +2520,32 @@
 					selectedVehicle = form.elements.vehicle.value;
 					camera.reset();
 				}
-				const selected = s.profile.vehicles?.[0];
-				form.querySelector("#start-duty").disabled =
-					!s.dutyLocation ||
-					!form.elements.vehicle.value ||
-					selected?.validation_error ||
-					!form.elements.odometer_reading.checkValidity() ||
-					!camera.valid();
 			};
 			form.onsubmit = (e) => {
 				e.preventDefault();
 				run(async () => {
+					const messages = [];
+					const reading = form.elements.odometer_reading;
+					if (!form.elements.vehicle.value)
+						messages.push("Please add a vehicle before starting duty.");
+					else if (s.profile.vehicles?.[0]?.validation_error)
+						messages.push(s.profile.vehicles[0].validation_error);
+					if (reading.value === "")
+						messages.push("Please enter Starting Meter (KM).");
+					else if (!reading.checkValidity())
+						messages.push("Starting Meter (KM) must be a valid number of 0 or more, with up to two decimal places.");
 					if (!camera.valid())
-						throw Error("Capture the starting meter photo before Duty ON.");
+						messages.push("Starting meter photo is not uploaded. Please capture a live meter photo.");
+					if (!s.dutyLocation)
+						messages.push("Current location is required. Allow location access and click Retry Location.");
+					if (messages.length) {
+						const dialog = showErrorPopup(messages, "Unable to start duty");
+						dialog.querySelector(".duty-validation").setAttribute("data-duty-on-error", "");
+						dialog.onclose = () => {
+							if (!reading.checkValidity()) reading.focus();
+						};
+						return;
+					}
 					const data = new FormData(form);
 					const point = await gps();
 					await showDutyLocation(form, point);
