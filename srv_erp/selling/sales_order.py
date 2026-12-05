@@ -84,6 +84,7 @@ def get_brand_filtered_items(
 	conditions = [
 		"COALESCE(NULLIF(iva.attribute_value, ''), i.brand, '') IN (%(brand)s, '')",
 		"i.disabled = 0",
+		"i.has_variants = 0",
 	]
 	if filters.get("is_sales_item"):
 		conditions.append("i.is_sales_item = 1")

@@ -67,22 +67,14 @@ async function get_sales_order_uom(item_group) {
 		const response = await frappe.db.get_value(
 			"Item Group",
 			current_group,
-			"parent_item_group"
+			["parent_item_group", "custom_sales_order_uom"]
 		);
-
+		hierarchy[hierarchy.length - 1] = response.message || {};
 		current_group = response.message?.parent_item_group || null;
 	}
 
 	for (let i = hierarchy.length - 1; i >= 0; i--) {
-		const group_name = hierarchy[i];
-
-		const response = await frappe.db.get_value(
-			"Item Group",
-			group_name,
-			"custom_sales_order_uom"
-		);
-
-		const sales_order_uom = response.message?.custom_sales_order_uom;
+		const sales_order_uom = hierarchy[i].custom_sales_order_uom;
 
 		if (sales_order_uom) {
 			return sales_order_uom;
@@ -437,10 +429,19 @@ function setup_sales_order_brand_filter(frm) {
 			const original_query = item_field.get_query;
 			item_field.get_query = function (...args) {
 				const brand = frm.doc[sales_order_brand_field];
-				if (!brand) return original_query?.apply(this, args) || {};
+				if (!brand) {
+					const query = original_query?.apply(this, args) || {};
+					const filters = query.filters || {};
+					if (Array.isArray(filters)) {
+						query.filters = [...filters, ["Item", "has_variants", "=", 0]];
+					} else {
+						query.filters = { ...filters, has_variants: 0 };
+					}
+					return query;
+				}
 				return {
 					query: "srv_erp.selling.sales_order.get_brand_filtered_items",
-					filters: { brand, is_sales_item: 1 },
+					filters: { brand, is_sales_item: 1, has_variants: 0 },
 				};
 			};
 			item_field.__srv_brand_filter = true;
@@ -451,7 +452,7 @@ function setup_sales_order_brand_filter(frm) {
 	const get_query = function () {
 		const brand = frm.doc[sales_order_brand_field];
 		if (!brand) {
-			return {};
+			return { filters: { has_variants: 0, is_sales_item: 1, disabled: 0 } };
 		}
 
 		return {
@@ -829,7 +830,16 @@ function user_cannot_self_approve(frm) {
 	return frm.doc.owner === frappe.session.user && frappe.session.user !== "Administrator";
 }
 
+function set_sales_order_approval_message(frm, message, color) {
+	frm.layout.message.find(".srv-order-approval-message").closest(".form-message").remove();
+	frm.dashboard.set_headline_alert(
+		`<span class="srv-order-approval-message">${frappe.utils.escape_html(message)}</span>`,
+		color
+	);
+}
+
 function refresh_sales_order_item_approval_indicator(frm) {
+	frm.layout.message.find(".srv-order-approval-message").closest(".form-message").remove();
 	if (frm.is_new() || frm.is_dirty()) {
 		frm.page.set_indicator(__("Not Saved"), "orange");
 		return;
@@ -843,13 +853,13 @@ function refresh_sales_order_item_approval_indicator(frm) {
 	const is_pending = frm.doc.workflow_state === "Pending";
 	const is_rejected = frm.doc.workflow_state === "Rejected";
 	if (is_pending && frm.doc.brand_filter === "SRV") {
-		frm.dashboard.set_headline_alert(
+		set_sales_order_approval_message(frm,
 			__("SRV orders can be submitted without Administrator approval."), "blue", true
 		);
 		return;
 	}
 	if (is_pending && frm.doc.brand_filter && frappe.session.user !== "Administrator") {
-		frm.dashboard.set_headline_alert(
+		set_sales_order_approval_message(frm,
 			__("This brand requires approval by Administrator before the Sales Order can be submitted."),
 			"orange", true
 		);
@@ -869,7 +879,7 @@ function refresh_sales_order_item_approval_indicator(frm) {
 		const role_hint = approver_role
 			? __("someone with the {0} role", [approver_role])
 			: __("another approver");
-		frm.dashboard.set_headline_alert(
+		set_sales_order_approval_message(frm,
 			__("You cannot approve your own Sales Order. Ask {0} to review it.", [role_hint]),
 			"orange",
 			true
@@ -881,7 +891,7 @@ function refresh_sales_order_item_approval_indicator(frm) {
 		return;
 	}
 
-	const item_list = items.join(", ");
+	const item_list = [...new Set(items)].join(", ");
 	let message;
 
 	if (is_pending) {
@@ -897,7 +907,7 @@ function refresh_sales_order_item_approval_indicator(frm) {
 		]);
 	}
 
-	frm.dashboard.set_headline_alert(message, is_rejected ? "red" : "orange", true);
+	set_sales_order_approval_message(frm, message, is_rejected ? "red" : "orange", true);
 }
 
 async function apply_brand_schedule_delivery_date(frm) {
@@ -968,10 +978,6 @@ frappe.ui.form.on("Sales Order", {
 		hide_standard_sales_order_totals(frm);
 		render_order_discount_breakdown(frm);
 	},
-	after_save(frm) {
-		refresh_sales_order_item_approval_indicator(frm);
-	},
-
 	async brand_filter(frm) {
 		setup_sales_order_brand_filter(frm);
 		await apply_brand_schedule_delivery_date(frm);
