@@ -37,3 +37,5 @@ srv_erp.patches.backfill_package_barcode_conversion_factors
 srv_erp.patches.sync_variant_uoms
 
 srv_erp.patches.zero_order_discount_defaults
+srv_erp.patches.remove_sales_order_autosave_field
+srv_erp.patches.add_sales_order_discount_table

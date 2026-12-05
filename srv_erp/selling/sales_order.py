@@ -64,7 +64,7 @@ def validate_no_pending_sales_order(doc, method=None):
 		"<br>".join(order_lines)
 	)
  
- 
+
 @frappe.whitelist()
 @frappe.validate_and_sanitize_search_inputs
 def get_brand_filtered_items(
@@ -82,8 +82,7 @@ def get_brand_filtered_items(
 		return []
 
 	conditions = [
-		"iva.attribute = 'Brand'",
-		"iva.attribute_value = %(brand)s",
+		"COALESCE(NULLIF(iva.attribute_value, ''), i.brand, '') IN (%(brand)s, '')",
 		"i.disabled = 0",
 	]
 	if filters.get("is_sales_item"):
@@ -102,9 +101,11 @@ def get_brand_filtered_items(
 		SELECT DISTINCT
 			i.name,
 			i.item_name
-		FROM `tabItem Variant Attribute` iva
-		INNER JOIN `tabItem` i
+		FROM `tabItem` i
+		LEFT JOIN `tabItem Variant Attribute` iva
 			ON i.name = iva.parent
+			AND iva.parenttype = 'Item'
+			AND iva.attribute = 'Brand'
 		WHERE {" AND ".join(conditions)}
 		ORDER BY i.name
 		LIMIT %(start)s, %(page_len)s
@@ -115,45 +116,47 @@ def get_brand_filtered_items(
 			"start": cint(start),
 			"page_len": cint(page_len),
 		},
-	) 
- 
+	)
+
 @frappe.whitelist()
 def validate_sales_order_item_brand(item_code, brand):
-    if not item_code or not brand:
-        return {
-            "allowed": True,
-            "reason": None,
-        }
+	if not item_code or not brand:
+		return {
+			"allowed": True,
+			"reason": None,
+		}
 
-    variant_brand = frappe.db.get_value(
-        "Item Variant Attribute",
-        {
-            "parent": item_code,
-            "parenttype": "Item",
-            "attribute": "Brand",
-        },
-        "attribute_value",
-    )
+	variant_brand = frappe.db.get_value(
+		"Item Variant Attribute",
+		{
+			"parent": item_code,
+			"parenttype": "Item",
+			"attribute": "Brand",
+		},
+		"attribute_value",
+	)
 
-    # Item has no Brand variant attribute.
-    # Such items are allowed regardless of selected Brand.
-    if not variant_brand:
-        return {
-            "allowed": True,
-            "reason": None,
-        }
+	# Use the Item's Brand when there is no Brand variant attribute.
+	variant_brand = variant_brand or frappe.db.get_value("Item", item_code, "brand")
 
-    # Item is a Brand variant, so it must match selected Brand.
-    if variant_brand == brand:
-        return {
-            "allowed": True,
-            "reason": None,
-        }
+	# Unbranded items are shared by every selected brand.
+	if not variant_brand:
+		return {
+			"allowed": True,
+			"reason": None,
+		}
 
-    return {
-        "allowed": False,
-        "reason": variant_brand,
-    }
+	# Item is a Brand variant, so it must match selected Brand.
+	if variant_brand == brand:
+		return {
+			"allowed": True,
+			"reason": None,
+		}
+
+	return {
+		"allowed": False,
+		"reason": variant_brand,
+	}
 
 
 @frappe.whitelist()
