@@ -6,6 +6,23 @@
 	const state = { frm: null, url: null, busy: false, choice: null };
 	frappe.__srv_order_leave_guard = state;
 
+	// Frappe still disables the Save button and rejects concurrent saves.
+	// Suppress only the full-page overlay for Sales Order draft saves.
+	const original_call = frappe.call;
+	frappe.call = function (options, ...args) {
+		if (options?.method === "frappe.desk.form.save.savedocs" &&
+			options.args?.action === "Save") {
+			let doc = options.args.doc;
+			if (typeof doc === "string") {
+				try { doc = JSON.parse(doc); } catch { doc = null; }
+			}
+			if (doc?.doctype === "Sales Order") {
+				options = { ...options, freeze: false };
+			}
+		}
+		return original_call.call(this, options, ...args);
+	};
+
 	function has_unsaved_order() {
 		const frm = state.frm;
 		return (
@@ -22,7 +39,7 @@
 		dialog.get_secondary_btn().prop("disabled", busy);
 	}
 
-	// Discarding a saved draft deletes the document; a new order exists only locally.
+	// A saved draft is deleted on the server before leaving.
 	async function discard_order(frm) {
 		if (!frm.is_new()) {
 			if (!frappe.model.can_delete("Sales Order")) {
@@ -35,16 +52,37 @@
 			await frappe.call({
 				method: "frappe.client.delete",
 				args: { doctype: "Sales Order", name: frm.doc.name },
-				freeze: true,
+				freeze: false,
 			});
 		}
 		frm.doc.__unsaved = 0;
 		frappe.model.delete_from_locals("Sales Order", frm.doc.name);
 	}
 
+	async function wait_for_pending_requests() {
+		let timer;
+		try {
+			return await Promise.race([
+				frappe.after_ajax().then(() => true),
+				new Promise((resolve) => { timer = setTimeout(() => resolve(false), 8000); }),
+			]);
+		} finally {
+			clearTimeout(timer);
+		}
+	}
+
 	async function save_order(frm) {
-		await frm.save();
-		return !frm.is_new() && !frm.is_dirty();
+		// Frappe does not settle frm.save() when mandatory fields are missing.
+		if (!frm.is_new() && !frm.is_dirty()) return true;
+		if (!frappe.ui.form.check_mandatory(frm)) return false;
+
+		let report_failure;
+		const failed = new Promise((resolve) => { report_failure = () => resolve(false); });
+		const saving = frm.save("Save", null, null, report_failure).then(
+			() => !frm.is_new() && !frm.is_dirty(),
+			() => false
+		);
+		return Promise.race([saving, failed]);
 	}
 
 	// Share one dialog across navigation attempts. Closing it keeps the order open.
@@ -61,7 +99,7 @@
 					{
 						fieldtype: "HTML",
 						options: __(
-							"Save this order before leaving, or discard it? Discarding a saved draft removes the entire order."
+							"Save this order before leaving, or discard it?"
 						),
 					},
 				],
@@ -85,14 +123,23 @@
 					return;
 				}
 				set_dialog_busy(dialog, true);
+				const action_button = action === "discard"
+					? dialog.get_secondary_btn()
+					: dialog.get_primary_btn();
+				action_button.text(action === "discard" ? __("Discarding…") : __("Saving…"));
 				try {
-					// Commit the active cell before running the normal form save.
-					document.activeElement?.blur();
-					await frappe.after_ajax();
 					if (action === "discard") {
 						await discard_order(frm);
-					} else if (!(await save_order(frm))) {
-						return;
+					} else {
+						// Only Save needs pending field updates to finish.
+						document.activeElement?.blur();
+						if (!(await wait_for_pending_requests())) {
+							frappe.msgprint(__("Other requests are still running. Please try saving again."));
+							return;
+						}
+						if (!(await save_order(frm))) {
+							return;
+						}
 					}
 					window.removeEventListener("beforeunload", frm.beforeUnloadListener, {
 						capture: true,
@@ -104,6 +151,7 @@
 					// Frappe displays permission, validation and request failures.
 					console.error("Sales Order leave action failed", error);
 				} finally {
+					action_button.text(action === "discard" ? __("Discard Order") : __("Save Order"));
 					set_dialog_busy(dialog, false);
 				}
 			}
@@ -119,11 +167,14 @@
 	}
 
 	function is_saved_order_route(target) {
+		// Model sync records the saved name before frm.doc is replaced on refresh.
+		const saved_name = frappe.model.new_names?.[state.frm.doc.name];
 		return (
 			target[0] === "Form" &&
 			target[1] === "Sales Order" &&
-			target[2] === state.frm.doc.name &&
-			!state.frm.is_new()
+			((saved_name && target[2] === saved_name) ||
+				(target[2] === state.frm.docname && state.frm.docname !== state.frm.doc.name) ||
+				(target[2] === state.frm.doc.name && !state.frm.is_new()))
 		);
 	}
 
@@ -138,6 +189,12 @@
 			}
 		}
 		if (!state.busy && has_unsaved_order() && window.location.href !== state.url) {
+			// Normal Save also renames a new order's route before refresh finishes.
+			const target = await this.parse();
+			if (is_saved_order_route(target)) {
+				state.url = window.location.href;
+				return original_route.apply(this, args);
+			}
 			const destination = window.location.href;
 			restore_url(state.url);
 			if (!(await confirm_leave())) {
@@ -210,9 +267,18 @@
 		if (frm.__srv_reload_guard) {
 			return;
 		}
+		const original_save = frm.save;
+		frm.save = async function (...args) {
+			frm.__srv_save_in_progress = true;
+			try {
+				return await original_save.apply(this, args);
+			} finally {
+				frm.__srv_save_in_progress = false;
+			}
+		};
 		const original_reload = frm.reload_doc;
 		frm.reload_doc = async function (...args) {
-			if (!state.busy && has_unsaved_order()) {
+			if (!state.busy && !frm.__srv_save_in_progress && has_unsaved_order()) {
 				if (!(await confirm_leave())) {
 					return;
 				}
