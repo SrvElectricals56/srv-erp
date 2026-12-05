@@ -20,7 +20,7 @@ from srv_erp.selling.sales_order_ui import (
 class TestSalesOrderUI(TestCase):
 	@patch("srv_erp.selling.sales_order_ui.frappe.clear_cache")
 	@patch("srv_erp.selling.sales_order_ui.create_custom_fields")
-	def test_sales_order_note_fields_are_created_below_discounts(self, create_custom_fields, clear_cache):
+	def test_sales_order_note_fields_are_created_below_items(self, create_custom_fields, clear_cache):
 		configure_sales_order_note_fields()
 
 		fields = create_custom_fields.call_args.args[0]["Sales Order"]
@@ -28,7 +28,7 @@ class TestSalesOrderUI(TestCase):
 			[field["fieldname"] for field in fields],
 			["srv_order_notes_section", NARRATION_FIELD, DESCRIPTION_FIELD],
 		)
-		self.assertEqual(fields[0]["insert_after"], "srv_discounts")
+		self.assertEqual(fields[0]["insert_after"], "items")
 		self.assertEqual(fields[1]["fieldtype"], "Small Text")
 		self.assertEqual(fields[2]["fieldtype"], "Text Editor")
 		clear_cache.assert_called_once_with(doctype="Sales Order")
