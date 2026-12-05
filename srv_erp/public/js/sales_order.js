@@ -1010,7 +1010,9 @@ frappe.ui.form.on("Sales Order Item", {
 
 	async item_code(frm, cdt, cdn) {
 		const row = locals[cdt][cdn];
-		if (!row?.item_code) return;
+		if (!row?.item_code) {
+			return;
+		}
 		await validate_item_varient_brand(frm, cdt, cdn);
 		set_item_attribute_defaults(frm, cdt, cdn);
 		frappe.after_ajax(() => {

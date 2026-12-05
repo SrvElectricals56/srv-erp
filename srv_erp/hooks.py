@@ -87,7 +87,7 @@ doctype_js = {
 	"Brand": ["public/js/item_attribute_variant_sync.js", "public/js/brand_variant_rules.js"],
 	"Item Price": "public/js/item_price.js",
 	"Item Expense": "public/js/item_expense.js",
-		"Sales Order": [
+	"Sales Order": [
 		"public/js/sales_order.js",
 		"public/js/sales_order_leave_guard.js",
 		"public/smart_dsr/sales_order_return.js",
