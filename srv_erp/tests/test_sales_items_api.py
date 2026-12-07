@@ -533,10 +533,11 @@ class TestSalesItemsApiIntegration(FrappeTestCase):
 		return so
 
 	def test_fetches_pending_items_with_stock_and_filters(self):
+		# pending_qty = (6 - 1) * 10 = 50 Nos > available_qty (40 Nos) -> shown
 		so_pending = self._create_sales_order(
 			customer=self.customer_1,
 			item_code=self.item_1,
-			qty=3,
+			qty=6,
 			uom="Box",
 			conversion_factor=10,
 			warehouse=self.warehouse_1,
@@ -551,6 +552,17 @@ class TestSalesItemsApiIntegration(FrappeTestCase):
 			update_modified=False,
 		)
 
+		# pending_qty = 10 Nos <= available_qty (50 Nos) -> hidden (enough stock)
+		so_enough_stock = self._create_sales_order(
+			customer=self.customer_2,
+			item_code=self.item_2,
+			qty=10,
+			warehouse=self.warehouse_1,
+			transaction_date="2026-12-01",
+			delivery_date="2026-12-03",
+		)
+
+		# pending_qty = 0 Nos -> hidden even when pending_only=0
 		so_delivered = self._create_sales_order(
 			customer=self.customer_2,
 			item_code=self.item_2,
@@ -608,12 +620,12 @@ class TestSalesItemsApiIntegration(FrappeTestCase):
 		self.assertEqual(row["stock_uom"], "Nos")
 		self.assertEqual(row["conversion_factor"], 10.0)
 		self.assertEqual(row["warehouse"], self.warehouse_1)
-		self.assertEqual(row["so_requested_qty"], 3.0)
+		self.assertEqual(row["so_requested_qty"], 6.0)
 		self.assertEqual(row["so_delivered_qty"], 1.0)
-		self.assertEqual(row["so_pending_qty"], 2.0)
-		self.assertEqual(row["requested_qty"], 30.0)
+		self.assertEqual(row["so_pending_qty"], 5.0)
+		self.assertEqual(row["requested_qty"], 60.0)
 		self.assertEqual(row["delivered_qty"], 10.0)
-		self.assertEqual(row["pending_qty"], 20.0)
+		self.assertEqual(row["pending_qty"], 50.0)
 		# Stock across warehouse_1 (25) + warehouse_2 (15) = 40
 		self.assertEqual(row["available_qty"], 40.0)
 		self.assertEqual(row["projected_qty"], 35.0)
@@ -627,46 +639,52 @@ class TestSalesItemsApiIntegration(FrappeTestCase):
 		self.assertEqual(wh_res["data"][0]["available_qty"], 15.0)
 		self.assertEqual(wh_res["data"][0]["projected_qty"], 15.0)
 
-		# pending_only=0 includes delivered non-closed items, still excludes Closed & Draft.
-		# With today=2026-12-02, so_delivered (2026-12-04 <= 2026-12-04) is prioritized
-		# ahead of so_pending (2026-12-06).
-		with patch.object(sales_items_api, "getdate", side_effect=lambda *a: date(2026, 12, 2) if not a else frappe.utils.getdate(*a)):
-			all_res = sales_items_api.get_sales_order_items(
-				company=self.company,
-				pending_only=0,
-				page_size=1,
-				page=1,
-			)
-			self.assertEqual(all_res["pagination"]["total_count"], 2)
-			self.assertEqual(all_res["pagination"]["total_pages"], 2)
-			self.assertEqual(all_res["data"][0]["sales_order"], so_delivered.name)
-			self.assertTrue(all_res["pagination"]["has_next"])
-			self.assertFalse(all_res["pagination"]["has_prev"])
+		# Even with pending_only=0, items with enough stock (so_enough_stock, so_delivered) stay hidden
+		all_res = sales_items_api.get_sales_order_items(
+			company=self.company,
+			pending_only=0,
+			page_size=20,
+			page=1,
+		)
+		self.assertEqual([r["sales_order"] for r in all_res["data"]], [so_pending.name])
+		self.assertEqual(all_res["pagination"]["total_count"], 1)
 
-			page_2 = sales_items_api.get_sales_order_items(
-				company=self.company,
-				pending_only=0,
-				page_size=1,
-				page=2,
-			)
-			self.assertEqual(page_2["data"][0]["sales_order"], so_pending.name)
-			self.assertFalse(page_2["pagination"]["has_next"])
-			self.assertTrue(page_2["pagination"]["has_prev"])
+		# Warehouse where item_2 has 0 stock reveals so_enough_stock (0 < 10)
+		wh2_res = sales_items_api.get_sales_order_items(
+			company=self.company,
+			pending_only=0,
+			warehouse=self.warehouse_2,
+		)
+		self.assertEqual(
+			{r["sales_order"] for r in wh2_res["data"]},
+			{so_pending.name, so_enough_stock.name},
+		)
+
+		# Desk popup helper still returns all matching rows regardless of stock sufficiency
+		popup_res = sales_items_api.get_grouped_item_sales_orders(
+			company=self.company,
+			pending_only=0,
+			page_size=20,
+		)
+		self.assertEqual(
+			{r["sales_order"] for r in popup_res["data"]},
+			{so_pending.name, so_enough_stock.name, so_delivered.name},
+		)
 
 		# Search, customer, and item_code filters
 		search_res = sales_items_api.get_sales_order_items(
 			company=self.company,
 			pending_only=0,
-			search=so_delivered.name,
+			search=so_pending.name,
 		)
-		self.assertEqual([r["sales_order"] for r in search_res["data"]], [so_delivered.name])
+		self.assertEqual([r["sales_order"] for r in search_res["data"]], [so_pending.name])
 
 		cust_res = sales_items_api.get_sales_order_items(
 			company=self.company,
 			pending_only=0,
-			customer=self.customer_2,
+			customer=self.customer_1,
 		)
-		self.assertEqual([r["sales_order"] for r in cust_res["data"]], [so_delivered.name])
+		self.assertEqual([r["sales_order"] for r in cust_res["data"]], [so_pending.name])
 
 		item_res = sales_items_api.get_sales_order_items(
 			company=self.company,
@@ -676,6 +694,8 @@ class TestSalesItemsApiIntegration(FrappeTestCase):
 		self.assertEqual([r["sales_order"] for r in item_res["data"]], [so_pending.name])
 
 	def test_priority_orders_due_within_two_days_then_order_creation(self):
+		self._upsert_bin(self.item_1, self.warehouse_1, actual_qty=0, projected_qty=0)
+		self._upsert_bin(self.item_1, self.warehouse_2, actual_qty=0, projected_qty=0)
 		orders = [
 			("due_in_2_newer", "2026-12-04", "2026-12-01 12:00:00"),
 			("overdue_older", "2026-12-01", "2026-12-01 09:00:00"),
@@ -758,7 +778,7 @@ class TestSalesItemsApiIntegration(FrappeTestCase):
 		page_doc = frappe.get_doc("Page", "sales-order-items")
 		page_doc.load_assets()
 		self.assertIn("srv_erp.selling.sales_items_api.get_grouped_sales_order_items", page_doc.script)
-		self.assertIn("srv_erp.selling.sales_items_api.get_sales_order_items", page_doc.script)
+		self.assertIn("srv_erp.selling.sales_items_api.get_grouped_item_sales_orders", page_doc.script)
 		self.assertIn("View Sale Orders", page_doc.script)
 		self.assertIn(".sales-order-items-page", page_doc.style)
 
@@ -904,6 +924,10 @@ class TestSalesItemsApiIntegration(FrappeTestCase):
 			"_Test SIA Group Item B",
 			{"is_stock_item": 1, "stock_uom": "Nos", "item_group": child_b},
 		).name
+		item_c = make_item(
+			"_Test SIA Group Item C",
+			{"is_stock_item": 1, "stock_uom": "Nos", "item_group": child_a},
+		).name
 
 		so_a = self._create_sales_order(
 			customer=self.customer_2,
@@ -921,12 +945,22 @@ class TestSalesItemsApiIntegration(FrappeTestCase):
 			transaction_date="2026-12-02",
 			delivery_date="2026-12-04",
 		)
+		# Enough stock for item_c (10 >= 5) -> always excluded
+		self._create_sales_order(
+			customer=self.customer_2,
+			item_code=item_c,
+			qty=5,
+			warehouse=self.warehouse_1,
+			transaction_date="2026-12-02",
+			delivery_date="2026-12-04",
+		)
+		self._upsert_bin(item_c, self.warehouse_1, actual_qty=10, projected_qty=5)
 
 		leaf_res = sales_items_api.get_sales_order_items_by_item_group(
 			item_group=child_a,
 			company=self.company,
 			customer=self.customer_2,
-			pending_only=1,
+			pending_only=0,
 		)
 		self.assertEqual([r["sales_order"] for r in leaf_res["data"]], [so_a.name])
 		self.assertEqual(
@@ -967,18 +1001,19 @@ class TestSalesItemsApiIntegration(FrappeTestCase):
 
 		test_user = "sia-group-supervisor@example.com"
 		if not frappe.db.exists("User", test_user):
-			frappe.get_doc(
-				{
-					"doctype": "User",
-					"email": test_user,
-					"first_name": "SIA Supervisor",
-					"send_welcome_email": 0,
-					"roles": [
-						{"role": "Stock User"},
-						{"role": "SRV Production Supervisor"},
-					],
-				}
-			).insert()
+			with patch("srv_erp.user_email_verification._check_otp"):
+				frappe.get_doc(
+					{
+						"doctype": "User",
+						"email": test_user,
+						"first_name": "SIA Supervisor",
+						"send_welcome_email": 0,
+						"roles": [
+							{"role": "Stock User"},
+							{"role": "SRV Production Supervisor"},
+						],
+					}
+				).insert()
 
 		frappe.get_doc(
 			{

@@ -24,7 +24,7 @@ def get_sales_order_items(
 	item_code=None,
 	warehouse=None,
 ):
-	"""Return paginated Sales Order items enriched with Bin stock quantities."""
+	"""Return paginated Sales Order items where available stock is less than pending qty."""
 	ctx = _prepare_query_context(
 		page=page,
 		page_size=page_size,
@@ -34,6 +34,7 @@ def get_sales_order_items(
 		customer=customer,
 		item_code=item_code,
 		warehouse=warehouse,
+		shortage_only=True,
 	)
 	return _fetch_sales_order_items(ctx)
 
@@ -52,7 +53,7 @@ def get_sales_order_items_by_item_group(
 	item_code=None,
 	warehouse=None,
 ):
-	"""Return paginated Sales Order items scoped to a permitted Item Group tree."""
+	"""Return paginated Sales Order items scoped to a permitted Item Group where stock is short."""
 	ctx = _prepare_query_context(
 		page=page,
 		page_size=page_size,
@@ -64,6 +65,34 @@ def get_sales_order_items_by_item_group(
 		warehouse=warehouse,
 		item_group=item_group if _clean_text(item_group) else item_group_id,
 		include_item_group_scope=True,
+		shortage_only=True,
+	)
+	return _fetch_sales_order_items(ctx)
+
+
+@frappe.whitelist()
+@frappe.read_only()
+def get_grouped_item_sales_orders(
+	page=1,
+	page_size=DEFAULT_PAGE_SIZE,
+	company=None,
+	pending_only=0,
+	search=None,
+	customer=None,
+	item_code=None,
+	warehouse=None,
+):
+	"""Return underlying Sales Order items for the Desk grouped page modal."""
+	ctx = _prepare_query_context(
+		page=page,
+		page_size=page_size,
+		company=company,
+		pending_only=pending_only,
+		search=search,
+		customer=customer,
+		item_code=item_code,
+		warehouse=warehouse,
+		shortage_only=False,
 	)
 	return _fetch_sales_order_items(ctx)
 
@@ -239,6 +268,7 @@ def _prepare_query_context(
 	warehouse=None,
 	item_group=None,
 	include_item_group_scope=False,
+	shortage_only=False,
 ):
 	if not frappe.has_permission("Sales Order", "read"):
 		frappe.throw(_("You do not have permission to read Sales Orders."), frappe.PermissionError)
@@ -275,12 +305,38 @@ def _prepare_query_context(
 			"ON permitted_ig.name = COALESCE(NULLIF(item.item_group, ''), soi.item_group)"
 		)
 
+	stock_join = ""
+	if shortage_only:
+		if warehouse:
+			stock_join = (
+				"LEFT JOIN `tabBin` bin_stock "
+				"ON bin_stock.item_code = soi.item_code "
+				"AND bin_stock.warehouse = %(warehouse)s"
+			)
+		else:
+			stock_join = """
+				LEFT JOIN (
+					SELECT
+						b.item_code,
+						w.company,
+						COALESCE(SUM(b.actual_qty), 0) AS actual_qty
+					FROM `tabBin` b
+					LEFT JOIN `tabWarehouse` w ON w.name = b.warehouse
+					GROUP BY b.item_code, w.company
+				) bin_stock
+					ON bin_stock.item_code = soi.item_code
+					AND bin_stock.company = so.company
+			"""
+
 	permitted_so_query = _build_permitted_sales_order_query(company=company, customer=customer)
 	where_clause, params = _build_item_conditions(
 		only_pending=only_pending,
 		search=search,
 		item_code=item_code,
+		shortage_only=shortage_only,
 	)
+	if shortage_only and warehouse:
+		params["warehouse"] = warehouse
 
 	base_from = f"""
 		FROM ({permitted_so_query}) permitted_so
@@ -291,6 +347,7 @@ def _prepare_query_context(
 			AND soi.parentfield = 'items'
 		LEFT JOIN `tabItem` item ON item.name = soi.item_code
 		{item_group_join}
+		{stock_join}
 		{where_clause}
 	"""
 	return frappe._dict(
@@ -363,12 +420,19 @@ def _build_permitted_sales_order_query(company="", customer=""):
 	return str(query).strip().rstrip(";")
 
 
-def _build_item_conditions(only_pending=False, search="", item_code=""):
+def _build_item_conditions(only_pending=False, search="", item_code="", shortage_only=False):
 	conditions = ["COALESCE(soi.item_code, '') != ''"]
 	params = {}
 
 	if only_pending:
 		conditions.append("COALESCE(soi.qty, 0) > COALESCE(soi.delivered_qty, 0)")
+
+	if shortage_only:
+		conditions.append(
+			"COALESCE(bin_stock.actual_qty, 0) < "
+			"(GREATEST(COALESCE(soi.qty, 0) - COALESCE(soi.delivered_qty, 0), 0) "
+			"* COALESCE(NULLIF(soi.conversion_factor, 0), 1))"
+		)
 
 	if item_code:
 		conditions.append("soi.item_code = %(item_code)s")
