@@ -77,9 +77,8 @@ const root = path.resolve(__dirname, "..");
 			incoming_stock: {
 				allowed: true,
 				items: Array.from({ length: 11 }, (_, idx) => ({
-					name: `MAT-SLE-2026-000${idx + 1}`,
-					item_code: `IN-ITEM-${idx + 1}`,
-					item_name: `Incoming Item ${idx + 1}`,
+					name: `Parent Group ${idx + 1}`,
+					item_group: `Parent Group ${idx + 1}`,
 					stock_uom: "PC",
 					actual_qty: (idx + 1) * 5,
 				})),
@@ -240,10 +239,14 @@ const root = path.resolve(__dirname, "..");
 		window.__shadowRoot.querySelector('[data-box-id="incoming-stock"] .srv-home-box-item').click();
 	});
 	assert.deepEqual(await page.evaluate(() => window.lastRoute), [
-		"Form",
-		"Stock Ledger Entry",
-		"MAT-SLE-2026-0001",
+		"query-report",
+		"Stock Ledger",
 	]);
+	assert.deepEqual(await page.evaluate(() => window.lastRouteOptions), {
+		from_date: "2026-12-04",
+		to_date: "2026-12-04",
+		item_group: "Parent Group 1",
+	});
 	await page.evaluate(() => {
 		window.__shadowRoot.querySelector('[data-box-id="incoming-stock"] .srv-home-box-view-all').click();
 	});
@@ -296,7 +299,7 @@ const root = path.resolve(__dirname, "..");
 	assert.deepEqual(await page.evaluate(() => window.lastRoute), ["List", "Delivery Note"]);
 	assert.deepEqual(await page.evaluate(() => window.lastRouteOptions), {
 		creation: [">=", "2026-12-04 00:00:00"],
-		docstatus: ["!=", 2],
+		docstatus: 1,
 		is_return: 0,
 	});
 

@@ -123,23 +123,46 @@ def get_low_balance_items(limit: int = MAX_HOME_BOX_ITEMS) -> dict:
 	return {"allowed": True, "items": items}
 
 
-def _get_item_names(item_codes: list[str]) -> dict[str, str]:
-	"""Return a mapping of item_code -> item_name using Frappe ORM."""
+def _get_item_parent_groups(item_codes: list[str]) -> dict[str, str]:
+	"""Return a mapping of item_code -> parent item group name (fallback to item_group)."""
 	unique_codes = list({code for code in item_codes if code})
 	if not unique_codes:
 		return {}
 
-	rows = frappe.get_all(
+	item_rows = frappe.get_all(
 		"Item",
 		filters={"name": ["in", unique_codes]},
-		fields=["name", "item_name"],
+		fields=["name", "item_group"],
 		limit_page_length=0,
 	)
-	return {row["name"]: row.get("item_name") or row["name"] for row in rows}
+	item_group_by_code = {
+		row["name"]: row.get("item_group") or "" for row in item_rows
+	}
+	unique_groups = list({grp for grp in item_group_by_code.values() if grp})
+	parent_by_group = {}
+	if unique_groups:
+		group_rows = frappe.get_all(
+			"Item Group",
+			filters={"name": ["in", unique_groups]},
+			fields=["name", "parent_item_group"],
+			limit_page_length=0,
+		)
+		parent_by_group = {
+			row["name"]: row.get("parent_item_group") or "" for row in group_rows
+		}
+
+	resolved = {}
+	for code, item_group in item_group_by_code.items():
+		parent_group = parent_by_group.get(item_group) or ""
+		if parent_group and parent_group != "All Item Groups":
+			resolved[code] = parent_group
+		elif item_group:
+			resolved[code] = item_group
+	return resolved
 
 
 def get_incoming_stock(limit: int = MAX_HOME_BOX_ITEMS) -> dict:
-	"""Return up to `limit` positive Stock Ledger Entry rows created today."""
+	"""Return up to `limit` today's positive Stock Ledger Entries aggregated by parent item group."""
 	if not frappe.has_permission("Stock Ledger Entry", "read"):
 		return {"allowed": False, "items": []}
 
@@ -151,31 +174,40 @@ def get_incoming_stock(limit: int = MAX_HOME_BOX_ITEMS) -> dict:
 			"actual_qty": [">", 0],
 			"is_cancelled": 0,
 		},
-		fields=["name", "item_code", "actual_qty", "stock_uom", "voucher_type", "voucher_no"],
+		fields=["item_code", "actual_qty", "stock_uom"],
 		order_by="creation desc, name desc",
-		limit_page_length=page_len,
+		limit_page_length=0,
 	)
 
-	item_names = _get_item_names([entry.get("item_code") for entry in entries])
+	group_by_code = _get_item_parent_groups([entry.get("item_code") for entry in entries])
+	aggregated: dict[tuple[str, str], float] = {}
+	for entry in entries:
+		item_code = entry.get("item_code") or ""
+		group_name = group_by_code.get(item_code) or item_code
+		if not group_name:
+			continue
+		uom = entry.get("stock_uom") or ""
+		key = (group_name, uom)
+		aggregated[key] = aggregated.get(key, 0.0) + flt(entry.get("actual_qty"))
+
+	sorted_rows = sorted(
+		aggregated.items(),
+		key=lambda row: (-row[1], row[0][0].lower(), row[0][1]),
+	)[:page_len]
 	items = [
 		{
-			"name": entry["name"],
-			"item_code": entry.get("item_code") or "",
-			"item_name": item_names.get(entry.get("item_code"), "")
-			or entry.get("item_code")
-			or "",
-			"actual_qty": flt(entry.get("actual_qty")),
-			"stock_uom": entry.get("stock_uom") or "",
-			"voucher_type": entry.get("voucher_type") or "",
-			"voucher_no": entry.get("voucher_no") or "",
+			"name": group_name,
+			"item_group": group_name,
+			"actual_qty": flt(total_qty),
+			"stock_uom": uom,
 		}
-		for entry in entries
+		for (group_name, uom), total_qty in sorted_rows
 	]
 	return {"allowed": True, "items": items}
 
 
 def get_dispatch_notes(limit: int = MAX_HOME_BOX_ITEMS) -> dict:
-	"""Return up to `limit` Delivery Notes created today (excluding cancelled and returns)."""
+	"""Return up to `limit` submitted Delivery Notes created today (excluding returns)."""
 	if not frappe.has_permission("Delivery Note", "read"):
 		return {"allowed": False, "items": []}
 
@@ -184,7 +216,7 @@ def get_dispatch_notes(limit: int = MAX_HOME_BOX_ITEMS) -> dict:
 		"Delivery Note",
 		filters={
 			"creation": [">=", f"{nowdate()} 00:00:00"],
-			"docstatus": ["!=", 2],
+			"docstatus": 1,
 			"is_return": 0,
 		},
 		fields=["name", "customer", "customer_name", "posting_date", "creation"],

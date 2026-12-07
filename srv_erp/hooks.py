@@ -36,7 +36,7 @@ app_include_css = [
 ]
 app_include_js = [
 	"erp_shortcuts.bundle.js",
-	"/assets/srv_erp/js/home_dashboard.js?v=20261204-6",
+	"/assets/srv_erp/js/home_dashboard.js?v=20261207-1",
 	"/assets/srv_erp/js/home_collections.js?v=20261121-4",
 	"/assets/srv_erp/js/salesperson_home.js?v=20261123-1",
 	"/assets/srv_erp/js/sales_person_defaults.js",
