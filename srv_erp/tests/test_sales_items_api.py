@@ -128,9 +128,9 @@ class TestSalesItemsApiUnit(TestCase):
 		self.assertEqual(count_params["search"], "%50\\%\\_off\\\\test%")
 
 		rows_sql, rows_params = db.sql.call_args_list[1].args
-		self.assertEqual(rows_params["priority_cutoff_date"], "2026-12-04")
-		self.assertIn("<= %(priority_cutoff_date)s", rows_sql)
+		self.assertIn("COALESCE(soi.delivery_date, so.delivery_date) ASC", rows_sql)
 		self.assertIn("so.creation ASC", rows_sql)
+		self.assertNotIn("priority_cutoff_date", rows_params)
 
 		self.assertEqual(
 			result["pagination"],
@@ -374,6 +374,59 @@ class TestSalesItemsApiUnit(TestCase):
 		self.assertEqual(result["data"][0]["sales_order"], "SO-0010")
 		self.assertEqual(result["data"][0]["pending_qty"], 4.0)
 		self.assertEqual(result["data"][0]["available_qty"], 20.0)
+
+	def test_get_items_requires_item_read_permission(self):
+		with (
+			patch.object(sales_items_api.frappe, "has_permission", return_value=False),
+			patch.object(sales_items_api.frappe, "throw", side_effect=frappe.PermissionError),
+		):
+			with self.assertRaises(frappe.PermissionError):
+				sales_items_api.get_items()
+
+	def test_get_items_returns_unpaginated_or_paginated_payload(self):
+		db = Mock()
+		db.sql.side_effect = [
+			[(2,)],
+			[
+				frappe._dict(
+					item_code="ITEM-1",
+					item_name="Alpha Item",
+					item_group="Ventoguard",
+					stock_uom="PC",
+				),
+				frappe._dict(
+					item_code="ITEM-2",
+					item_name="Beta Item",
+					item_group="Ventoguard",
+					stock_uom="PC",
+				),
+			],
+		]
+
+		with (
+			patch.object(sales_items_api.frappe, "has_permission", return_value=True),
+			patch.object(
+				sales_items_api.frappe,
+				"get_list",
+				return_value="select distinct `name` from `tabItem`",
+			),
+			patch.object(sales_items_api.frappe, "db", db),
+		):
+			result = sales_items_api.get_items(search="Item")
+
+		self.assertEqual(len(result["data"]), 2)
+		self.assertEqual(
+			result["pagination"],
+			{
+				"page": 1,
+				"page_size": 2,
+				"total_count": 2,
+				"total_pages": 1,
+				"has_next": False,
+				"has_prev": False,
+			},
+		)
+		self.assertEqual(db.sql.call_args_list[0].args[1]["search"], "%Item%")
 
 
 class TestSalesItemsApiIntegration(FrappeTestCase):
@@ -630,14 +683,16 @@ class TestSalesItemsApiIntegration(FrappeTestCase):
 		self.assertEqual(row["available_qty"], 40.0)
 		self.assertEqual(row["projected_qty"], 35.0)
 
-		# Specific warehouse selects only that Bin's stock
+		# Specific warehouse selects only that Bin's stock (2026-12-03 item_2 first, then 2026-12-06 item_1)
 		wh_res = sales_items_api.get_sales_order_items(
 			company=self.company,
 			pending_only=1,
 			warehouse=self.warehouse_2,
 		)
-		self.assertEqual(wh_res["data"][0]["available_qty"], 15.0)
-		self.assertEqual(wh_res["data"][0]["projected_qty"], 15.0)
+		self.assertEqual([r["sales_order"] for r in wh_res["data"]], [so_enough_stock.name, so_pending.name])
+		self.assertEqual(wh_res["data"][0]["available_qty"], 0.0)
+		self.assertEqual(wh_res["data"][1]["available_qty"], 15.0)
+		self.assertEqual(wh_res["data"][1]["projected_qty"], 15.0)
 
 		# Even with pending_only=0, items with enough stock (so_enough_stock, so_delivered) stay hidden
 		all_res = sales_items_api.get_sales_order_items(
@@ -693,7 +748,7 @@ class TestSalesItemsApiIntegration(FrappeTestCase):
 		)
 		self.assertEqual([r["sales_order"] for r in item_res["data"]], [so_pending.name])
 
-	def test_priority_orders_due_within_two_days_then_order_creation(self):
+	def test_orders_by_delivery_date_with_date_window_and_item_name_filters(self):
 		self._upsert_bin(self.item_1, self.warehouse_1, actual_qty=0, projected_qty=0)
 		self._upsert_bin(self.item_1, self.warehouse_2, actual_qty=0, projected_qty=0)
 		orders = [
@@ -725,25 +780,62 @@ class TestSalesItemsApiIntegration(FrappeTestCase):
 		with patch.object(
 			sales_items_api,
 			"getdate",
-			side_effect=lambda *a: date(2026, 12, 2) if not a else frappe.utils.getdate(*a),
+			side_effect=lambda *a: date(2026, 12, 4) if not a else frappe.utils.getdate(*a),
 		):
-			res = sales_items_api.get_sales_order_items(
+			all_res = sales_items_api.get_sales_order_items(
 				company=self.company,
 				customer=self.customer_2,
 				pending_only=1,
 				page_size=20,
 			)
+			from_today_res = sales_items_api.get_sales_order_items(
+				company=self.company,
+				customer=self.customer_2,
+				pending_only=1,
+				from_today=1,
+				page_size=20,
+			)
+			older_res = sales_items_api.get_sales_order_items(
+				company=self.company,
+				customer=self.customer_2,
+				pending_only=1,
+				older_orders=1,
+				page_size=20,
+			)
+			name_res = sales_items_api.get_sales_order_items(
+				company=self.company,
+				customer=self.customer_2,
+				item_name="_Test SIA Item 1",
+				pending_only=1,
+				page_size=20,
+			)
 
 		self.assertEqual(
-			[r["sales_order"] for r in res["data"]],
+			[r["sales_order"] for r in all_res["data"]],
 			[
 				created_names["overdue_older"],
-				created_names["due_in_2_newer"],
 				created_names["due_today_newest"],
-				created_names["later_oldest_created"],
+				created_names["due_in_2_newer"],
 				created_names["later_newer_created"],
+				created_names["later_oldest_created"],
 			],
 		)
+		self.assertEqual(
+			[r["sales_order"] for r in from_today_res["data"]],
+			[
+				created_names["due_in_2_newer"],
+				created_names["later_newer_created"],
+				created_names["later_oldest_created"],
+			],
+		)
+		self.assertEqual(
+			[r["sales_order"] for r in older_res["data"]],
+			[
+				created_names["overdue_older"],
+				created_names["due_today_newest"],
+			],
+		)
+		self.assertEqual(len(name_res["data"]), 5)
 
 	def test_home_workspace_master_section_has_sales_order_items_page_shortcut(self):
 		ensure_home_workspace_shortcuts()
@@ -997,7 +1089,38 @@ class TestSalesItemsApiIntegration(FrappeTestCase):
 			customer=self.customer_2,
 			pending_only=1,
 		)
-		self.assertEqual({r["sales_order"] for r in parent_res["data"]}, {so_a.name, so_b.name})
+		self.assertEqual([r["sales_order"] for r in parent_res["data"]], [so_a.name, so_b.name])
+
+		with patch.object(
+			sales_items_api,
+			"getdate",
+			side_effect=lambda *a: date(2026, 12, 4) if not a else frappe.utils.getdate(*a),
+		):
+			group_from_today = sales_items_api.get_sales_order_items_by_item_group(
+				item_group=parent_group,
+				company=self.company,
+				customer=self.customer_2,
+				pending_only=1,
+				from_today=1,
+			)
+			group_older = sales_items_api.get_sales_order_items_by_item_group(
+				item_group=parent_group,
+				company=self.company,
+				customer=self.customer_2,
+				pending_only=1,
+				older_orders=1,
+			)
+		self.assertEqual([r["sales_order"] for r in group_from_today["data"]], [so_b.name])
+		self.assertEqual([r["sales_order"] for r in group_older["data"]], [so_a.name])
+
+		group_by_name = sales_items_api.get_sales_order_items_by_item_group(
+			item_group=parent_group,
+			company=self.company,
+			customer=self.customer_2,
+			item_name="Group Item B",
+			pending_only=1,
+		)
+		self.assertEqual([r["sales_order"] for r in group_by_name["data"]], [so_b.name])
 
 		test_user = "sia-group-supervisor@example.com"
 		if not frappe.db.exists("User", test_user):
@@ -1050,3 +1173,12 @@ class TestSalesItemsApiIntegration(FrappeTestCase):
 		)
 		self.assertEqual(denied_group_res["data"], [])
 		self.assertEqual(denied_group_res["pagination"]["total_count"], 0)
+
+		# get_items respects User Permissions and item_group filter
+		scoped_items = sales_items_api.get_items(item_group=parent_group)
+		scoped_codes = {row["item_code"] for row in scoped_items["data"]}
+		self.assertIn(item_a, scoped_codes)
+		self.assertNotIn(item_b, scoped_codes)
+
+		search_items = sales_items_api.get_items(search="SIA Group Item A")
+		self.assertEqual([row["item_code"] for row in search_items["data"]], [item_a])
