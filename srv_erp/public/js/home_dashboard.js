@@ -250,10 +250,16 @@ frappe.provide("srv_erp.home_dashboard");
 					frappe.set_route("List", "Stock Ledger Entry");
 				},
 				onItemClick: (item) => {
-					frappe.set_route("Form", "Stock Ledger Entry", item.name);
+					const today = getTodayDate();
+					frappe.route_options = {
+						from_date: today,
+						to_date: today,
+						item_group: item.item_group || item.name,
+					};
+					frappe.set_route("query-report", "Stock Ledger");
 				},
 				renderItemContent: (item) => {
-					const label = item.item_name || item.item_code || item.name;
+					const label = item.item_group || item.item_name || item.name;
 					const badgeText = `+${formatStockQty(item.actual_qty, item.stock_uom)}`;
 					return renderLabelAndBadge(
 						label,
@@ -272,7 +278,7 @@ frappe.provide("srv_erp.home_dashboard");
 				onViewAll: () => {
 					frappe.route_options = {
 						creation: [">=", `${getTodayDate()} 00:00:00`],
-						docstatus: ["!=", 2],
+						docstatus: 1,
 						is_return: 0,
 					};
 					frappe.set_route("List", "Delivery Note");

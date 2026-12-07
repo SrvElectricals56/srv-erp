@@ -180,34 +180,51 @@ class TestHomeDashboard(FrappeTestCase):
 			{"alert_date": "2026-12-04", "status": "Open"},
 		)
 
-	def test_incoming_stock_filters_today_positive_actual_qty_and_maps_item_names(self):
+	def test_incoming_stock_aggregates_by_parent_item_group(self):
 		mock_entries = [
-			{
-				"name": f"MAT-SLE-2026-000{i}",
-				"item_code": f"ITEM-{i}",
-				"actual_qty": float(i * 5),
-				"stock_uom": "PC",
-				"voucher_type": "Purchase Receipt",
-				"voucher_no": f"PR-26-000{i}",
-			}
-			for i in range(1, 11)
+			{"item_code": "FB-4", "actual_qty": 20.0, "stock_uom": "PC"},
+			{"item_code": "FB-3", "actual_qty": 30.0, "stock_uom": "PC"},
+			{"item_code": "VENTO-1", "actual_qty": 15.0, "stock_uom": "PC"},
+			*[
+				{"item_code": f"EXTRA-{i}", "actual_qty": float(i), "stock_uom": "PC"}
+				for i in range(1, 12)
+			],
 		]
-		mock_items = [{"name": f"ITEM-{i}", "item_name": f"Item Name {i}"} for i in range(2, 11)]
+		mock_items = [
+			{"name": "FB-4", "item_group": 'Fan Box 4" Range'},
+			{"name": "FB-3", "item_group": 'Fan Box 2.5" & 3" Range'},
+			{"name": "VENTO-1", "item_group": "Ventoguard"},
+			*[{"name": f"EXTRA-{i}", "item_group": f"Group {i}"} for i in range(1, 12)],
+		]
+		mock_groups = [
+			{"name": 'Fan Box 4" Range', "parent_item_group": "Fan Box"},
+			{"name": 'Fan Box 2.5" & 3" Range', "parent_item_group": "Fan Box"},
+			{"name": "Ventoguard", "parent_item_group": "All Item Groups"},
+			*[{"name": f"Group {i}", "parent_item_group": "All Item Groups"} for i in range(1, 12)],
+		]
 
 		with (
 			patch("srv_erp.home_dashboard.frappe.has_permission", return_value=True),
 			patch("srv_erp.home_dashboard.nowdate", return_value="2026-12-04"),
 			patch("srv_erp.home_dashboard.frappe.get_list", return_value=mock_entries) as get_list,
-			patch("srv_erp.home_dashboard.frappe.get_all", return_value=mock_items),
+			patch(
+				"srv_erp.home_dashboard.frappe.get_all",
+				side_effect=[mock_items, mock_groups],
+			),
 		):
 			payload = get_incoming_stock(limit=30)
 
 		self.assertTrue(payload["allowed"])
 		self.assertEqual(len(payload["items"]), MAX_HOME_BOX_ITEMS)
-		self.assertEqual(payload["items"][0]["item_name"], "ITEM-1")
-		self.assertEqual(payload["items"][1]["item_name"], "Item Name 2")
-		self.assertEqual(payload["items"][1]["actual_qty"], 10.0)
-		self.assertEqual(get_list.call_args.kwargs["limit_page_length"], MAX_HOME_BOX_ITEMS)
+		self.assertEqual(
+			payload["items"][0],
+			{"name": "Fan Box", "item_group": "Fan Box", "actual_qty": 50.0, "stock_uom": "PC"},
+		)
+		self.assertEqual(
+			payload["items"][1],
+			{"name": "Ventoguard", "item_group": "Ventoguard", "actual_qty": 15.0, "stock_uom": "PC"},
+		)
+		self.assertEqual(get_list.call_args.kwargs["limit_page_length"], 0)
 		self.assertEqual(
 			get_list.call_args.kwargs["filters"],
 			{
@@ -249,7 +266,7 @@ class TestHomeDashboard(FrappeTestCase):
 			get_list.call_args.kwargs["filters"],
 			{
 				"creation": [">=", "2026-12-04 00:00:00"],
-				"docstatus": ["!=", 2],
+				"docstatus": 1,
 				"is_return": 0,
 			},
 		)
@@ -280,7 +297,7 @@ class TestHomeDashboard(FrappeTestCase):
 			self.assertIsInstance(row["current_stock"], float)
 		for row in incoming["items"]:
 			self.assertTrue(row["name"])
-			self.assertIn("item_name", row)
+			self.assertIn("item_group", row)
 			self.assertGreater(row["actual_qty"], 0)
 		for row in dispatch["items"]:
 			self.assertTrue(row["name"])
