@@ -3,7 +3,7 @@ const vm = require("node:vm");
 const assert = require("node:assert/strict");
 const test = require("node:test");
 
-function create_test_context({ isNew = true, dirty = true, permission = true } = {}) {
+function create_test_context({ isNew = true, dirty = true, permission = true, reloadDuringSave = false } = {}) {
 	const events = {};
 	const dialogs = [];
 	const calls = [];
@@ -18,6 +18,7 @@ function create_test_context({ isNew = true, dirty = true, permission = true } =
 		},
 	};
 	const button = {
+		text() { return this; },
 		prop() {
 			return this;
 		},
@@ -29,6 +30,7 @@ function create_test_context({ isNew = true, dirty = true, permission = true } =
 		is_dirty: () => !!frm.doc.__unsaved,
 		save: async () => {
 			saves++;
+			if (reloadDuringSave) await frm.reload_doc();
 			isNew = false;
 			frm.doc.__unsaved = 0;
 		},
@@ -49,13 +51,19 @@ function create_test_context({ isNew = true, dirty = true, permission = true } =
 	};
 	const frappe = {
 		router: {
+			parse: async () => {
+				const path = new URL(location.href).pathname.split("/");
+				return path[2] === "sales-order"
+					? ["Form", "Sales Order", decodeURIComponent(path[3])]
+					: ["List", "Customer"];
+			},
 			route: async () => {
 				routes++;
 			},
 			is_app_route: (p) => p.startsWith("/app"),
 		},
 		ui: {
-			form: { on: (dt, handlers) => (hooks = handlers) },
+			form: { on: (dt, handlers) => (hooks = handlers), check_mandatory: () => true },
 			Dialog: class {
 				constructor(options) {
 					Object.assign(this, options);
@@ -80,7 +88,11 @@ function create_test_context({ isNew = true, dirty = true, permission = true } =
 			},
 		},
 		after_ajax: async () => {},
-		call: async (options) => calls.push(options),
+		call: async (options) => {
+			calls.push(options);
+			return { message: { queued: true } };
+		},
+		show_alert() {},
 		throw: (message) => {
 			throw Error(message);
 		},
@@ -94,6 +106,8 @@ function create_test_context({ isNew = true, dirty = true, permission = true } =
 			locals,
 			document: { activeElement: { blur() {} }, addEventListener() {} },
 			URL,
+			setTimeout,
+			clearTimeout,
 			__: (s) => s,
 			console: { error() {} },
 		}
@@ -142,13 +156,14 @@ test("Discard a new order without deleting on the server", async () => {
 	assert.equal(context.counts().routes, 1);
 });
 
-test("Delete a saved draft before leaving", async () => {
+test("Delete saved draft before leaving", async () => {
 	const context = create_test_context({ isNew: false });
 	const leaving = context.leave();
 	await tick();
 	await context.dialogs[0].secondary_action();
 	await leaving;
 	assert.equal(context.calls[0].method, "frappe.client.delete");
+	assert.equal(context.calls[0].freeze, false, "Deletion must not freeze the page");
 	assert.equal(context.counts().routes, 1);
 });
 
@@ -210,4 +225,107 @@ test("Warn before unloading an unsaved order", async () => {
 	context.events.beforeunload(unload);
 	assert.equal(prevented, true);
 	assert.equal(unload.returnValue, "");
+});
+
+test("Normal save route rename does not prompt even before dirty state clears", async () => {
+	const context = create_test_context({ isNew: false, dirty: true });
+	context.frm.doc.name = "SAL-ORD-0001";
+	context.window.location.href = "http://test/app/sales-order/SAL-ORD-0001";
+	await context.frappe.router.route();
+	assert.equal(context.dialogs.length, 0);
+	assert.equal(context.counts().routes, 1);
+	assert.equal(context.window.location.href, "http://test/app/sales-order/SAL-ORD-0001");
+});
+
+test("Save rename proceeds while frm still holds the unsaved local document", async () => {
+	const context = create_test_context();
+	context.frappe.model.new_names = { "new-test": "SAL-ORD-0002" };
+	context.window.location.href = "http://test/app/sales-order/SAL-ORD-0002";
+	await context.frappe.router.route();
+	assert.equal(context.dialogs.length, 0);
+	assert.equal(context.counts().routes, 1);
+});
+
+test("Save-triggered reload does not open the leave dialog", async () => {
+	const context = create_test_context({ reloadDuringSave: true });
+	await context.frm.save();
+	assert.equal(context.dialogs.length, 0);
+	assert.equal(context.counts().reloads, 1);
+	assert.equal(context.frm.__srv_save_in_progress, false);
+});
+
+test("Discard does not wait for unrelated background requests", async () => {
+	const context = create_test_context();
+	let ajax_waits = 0;
+	context.frappe.after_ajax = async () => { ajax_waits++; };
+	const leaving = context.leave();
+	await tick();
+	await context.dialogs[0].secondary_action();
+	await leaving;
+	assert.equal(ajax_waits, 0);
+	assert.equal(context.counts().routes, 1);
+});
+
+test("Only draft Sales Order saves suppress the page overlay", async () => {
+	const context = create_test_context();
+	for (const [doctype, action, freeze] of [
+		["Sales Order", "Save", false],
+		["Sales Order", "Submit", true],
+		["Quotation", "Save", true],
+	]) {
+		await context.frappe.call({
+			method: "frappe.desk.form.save.savedocs",
+			args: { doc: JSON.stringify({ doctype }), action }, freeze: true,
+		});
+		assert.equal(context.calls.at(-1).freeze, freeze);
+	}
+});
+
+test("Deletion failure keeps the draft open", async () => {
+	const context = create_test_context({ isNew: false });
+	context.frappe.call = async () => { throw Error("Deletion failed"); };
+	const leaving = context.leave();
+	await tick();
+	await context.dialogs[0].secondary_action();
+	assert.equal(context.counts().routes, 0);
+	assert.equal(context.frm.is_dirty(), true);
+	context.dialogs[0].hide();
+	await leaving;
+});
+
+test("Missing mandatory fields keep dialog usable without waiting on save", async () => {
+	const context = create_test_context();
+	context.frappe.ui.form.check_mandatory = () => false;
+	const leaving = context.leave();
+	await tick();
+	await context.dialogs[0].primary_action();
+	assert.equal(context.counts().saves, 0);
+	assert.equal(context.counts().routes, 0);
+	context.dialogs[0].hide();
+	await leaving;
+});
+
+test("Frappe validation failure releases the dialog even if save promise stays pending", async () => {
+	const context = create_test_context();
+	context.frm.save = (action, callback, btn, on_error) => {
+		on_error();
+		return new Promise(() => {});
+	};
+	const leaving = context.leave();
+	await tick();
+	await context.dialogs[0].primary_action();
+	assert.equal(context.counts().routes, 0);
+	context.dialogs[0].hide();
+	await leaving;
+});
+
+test("A saved order made clean before dialog Save does not invoke Frappe save", async () => {
+	const context = create_test_context({ isNew: false });
+	const leaving = context.leave();
+	await tick();
+	context.frm.doc.__unsaved = 0;
+	await context.dialogs[0].primary_action();
+	await leaving;
+	assert.equal(context.counts().saves, 0);
+	assert.equal(context.counts().routes, 1);
 });
