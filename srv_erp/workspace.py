@@ -7,6 +7,23 @@ MASTER_SECTION_ID = "srv-home-section-1"
 MASTER_SPACER_ID = "srv-home-spacer-1"
 ALERTS_SECTION_ID = "srv-home-section-alerts"
 ALERTS_SPACER_ID = "srv-home-spacer-alerts"
+HOME_DASHBOARD_BLOCK_ID = "srv-home-dashboard"
+HOME_DASHBOARD_BLOCK_NAME = "Home Dashboard"
+HOME_DASHBOARD_ALLOWED_ROLES = ("System Manager", "Administrator")
+HOME_DASHBOARD_BLOCK_HTML = '<div class="srv-home-dashboard-root"></div>'
+HOME_DASHBOARD_BLOCK_SCRIPT = """
+(function mountDashboard(attempts) {
+	if (window.srv_erp && window.srv_erp.home_dashboard && window.srv_erp.home_dashboard.mount) {
+		window.srv_erp.home_dashboard.mount(root_element);
+		return;
+	}
+	if (attempts > 0) {
+		setTimeout(function () {
+			mountDashboard(attempts - 1);
+		}, 50);
+	}
+})(20);
+""".strip()
 
 HOME_MASTER_SHORTCUTS = (
 	{
@@ -261,6 +278,88 @@ def _upsert_workspace_shortcuts(workspace, content, entries, existing_rows, exis
 	return changed, insert_at
 
 
+def _ensure_home_dashboard_custom_html_block() -> None:
+	if not frappe.db.exists("DocType", "Custom HTML Block"):
+		return
+
+	expected_roles = list(HOME_DASHBOARD_ALLOWED_ROLES)
+	if frappe.db.exists("Custom HTML Block", HOME_DASHBOARD_BLOCK_NAME):
+		block_doc = frappe.get_doc("Custom HTML Block", HOME_DASHBOARD_BLOCK_NAME)
+		current_roles = [row.role for row in (block_doc.get("roles") or [])]
+		if (
+			block_doc.html == HOME_DASHBOARD_BLOCK_HTML
+			and (block_doc.script or "") == HOME_DASHBOARD_BLOCK_SCRIPT
+			and (block_doc.style or "") == ""
+			and int(block_doc.private or 0) == 0
+			and current_roles == expected_roles
+		):
+			return
+		block_doc.html = HOME_DASHBOARD_BLOCK_HTML
+		block_doc.script = HOME_DASHBOARD_BLOCK_SCRIPT
+		block_doc.style = ""
+		block_doc.private = 0
+		block_doc.set("roles", [{"role": role} for role in expected_roles])
+		block_doc.save(ignore_permissions=True)
+		return
+
+	frappe.get_doc(
+		{
+			"doctype": "Custom HTML Block",
+			"name": HOME_DASHBOARD_BLOCK_NAME,
+			"private": 0,
+			"html": HOME_DASHBOARD_BLOCK_HTML,
+			"script": HOME_DASHBOARD_BLOCK_SCRIPT,
+			"style": "",
+			"roles": [{"role": role} for role in expected_roles],
+		}
+	).insert(ignore_permissions=True)
+
+
+def _ensure_home_dashboard_block(workspace, content: list) -> bool:
+	_ensure_home_dashboard_custom_html_block()
+	changed = False
+
+	has_custom_block_row = any(
+		row.custom_block_name == HOME_DASHBOARD_BLOCK_NAME
+		for row in (workspace.get("custom_blocks") or [])
+	)
+	if not has_custom_block_row:
+		workspace.append(
+			"custom_blocks",
+			{
+				"custom_block_name": HOME_DASHBOARD_BLOCK_NAME,
+				"label": HOME_DASHBOARD_BLOCK_NAME,
+			},
+		)
+		changed = True
+
+	expected_block = {
+		"id": HOME_DASHBOARD_BLOCK_ID,
+		"type": "custom_block",
+		"data": {"custom_block_name": HOME_DASHBOARD_BLOCK_NAME, "col": 12},
+	}
+	if content and content[0] == expected_block:
+		return changed
+
+	filtered = [
+		block
+		for block in content
+		if not (
+			isinstance(block, dict)
+			and (
+				block.get("id") == HOME_DASHBOARD_BLOCK_ID
+				or (
+					block.get("type") == "custom_block"
+					and block.get("data", {}).get("custom_block_name") == HOME_DASHBOARD_BLOCK_NAME
+				)
+			)
+		)
+	]
+	filtered.insert(0, expected_block)
+	content[:] = filtered
+	return True
+
+
 def ensure_home_workspace_shortcuts():
 	"""Add SRV's primary transaction shortcuts to Home without duplicating user content."""
 	if not frappe.db.exists("Workspace", "Home"):
@@ -272,6 +371,8 @@ def ensure_home_workspace_shortcuts():
 		content = []
 
 	changed = False
+	if _ensure_home_dashboard_block(workspace, content):
+		changed = True
 	for row in list(workspace.shortcuts):
 		if row.label in HOME_WORKSPACE_REMOVED_SHORTCUTS:
 			workspace.remove(row)
