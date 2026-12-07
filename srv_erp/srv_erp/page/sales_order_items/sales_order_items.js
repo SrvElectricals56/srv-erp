@@ -392,7 +392,7 @@ srv_erp.sales_order_items.Page = class {
 
 		try {
 			const r = await frappe.call({
-				method: "srv_erp.selling.sales_items_api.get_sales_order_items",
+				method: "srv_erp.selling.sales_items_api.get_grouped_item_sales_orders",
 				args: {
 					page: 1,
 					page_size: 200,
