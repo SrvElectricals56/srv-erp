@@ -67,14 +67,22 @@ async function get_sales_order_uom(item_group) {
 		const response = await frappe.db.get_value(
 			"Item Group",
 			current_group,
-			["parent_item_group", "custom_sales_order_uom"]
+			"parent_item_group"
 		);
-		hierarchy[hierarchy.length - 1] = response.message || {};
+
 		current_group = response.message?.parent_item_group || null;
 	}
 
 	for (let i = hierarchy.length - 1; i >= 0; i--) {
-		const sales_order_uom = hierarchy[i].custom_sales_order_uom;
+		const group_name = hierarchy[i];
+
+		const response = await frappe.db.get_value(
+			"Item Group",
+			group_name,
+			"custom_sales_order_uom"
+		);
+
+		const sales_order_uom = response.message?.custom_sales_order_uom;
 
 		if (sales_order_uom) {
 			return sales_order_uom;
