@@ -22,7 +22,10 @@ def get_sales_order_items(
 	search=None,
 	customer=None,
 	item_code=None,
+	item_name=None,
 	warehouse=None,
+	from_today=0,
+	older_orders=0,
 ):
 	"""Return paginated Sales Order items where available stock is less than pending qty."""
 	ctx = _prepare_query_context(
@@ -33,7 +36,10 @@ def get_sales_order_items(
 		search=search,
 		customer=customer,
 		item_code=item_code,
+		item_name=item_name,
 		warehouse=warehouse,
+		from_today=from_today,
+		older_orders=older_orders,
 		shortage_only=True,
 	)
 	return _fetch_sales_order_items(ctx)
@@ -51,7 +57,10 @@ def get_sales_order_items_by_item_group(
 	search=None,
 	customer=None,
 	item_code=None,
+	item_name=None,
 	warehouse=None,
+	from_today=0,
+	older_orders=0,
 ):
 	"""Return paginated Sales Order items scoped to a permitted Item Group where stock is short."""
 	ctx = _prepare_query_context(
@@ -62,12 +71,104 @@ def get_sales_order_items_by_item_group(
 		search=search,
 		customer=customer,
 		item_code=item_code,
+		item_name=item_name,
 		warehouse=warehouse,
 		item_group=item_group if _clean_text(item_group) else item_group_id,
+		from_today=from_today,
+		older_orders=older_orders,
 		include_item_group_scope=True,
 		shortage_only=True,
 	)
 	return _fetch_sales_order_items(ctx)
+
+
+@frappe.whitelist()
+@frappe.read_only()
+def get_items(
+	item_group=None,
+	item_group_id=None,
+	search=None,
+	page=1,
+	page_size=0,
+):
+	"""Return enabled, non-template items permitted for the current user."""
+	if not frappe.has_permission("Item", "read"):
+		frappe.throw(_("You do not have permission to read Items."), frappe.PermissionError)
+
+	page_num = max(cint(page), 1)
+	raw_size = cint(page_size)
+	size = min(raw_size, 500) if raw_size > 0 else 0
+	offset = (page_num - 1) * size if size > 0 else 0
+
+	group = _clean_text(item_group if _clean_text(item_group) else item_group_id)
+	search_text = _clean_text(search)
+
+	group_join = ""
+	if group:
+		if not frappe.has_permission("Item Group", "read"):
+			frappe.throw(_("You do not have permission to read Item Groups."), frappe.PermissionError)
+		permitted_ig_query = _build_permitted_item_group_query(item_group=group)
+		if permitted_ig_query is None:
+			return {
+				"data": [],
+				"pagination": _build_pagination(page_num, size, 0),
+			}
+		group_join = f"INNER JOIN ({permitted_ig_query}) permitted_ig ON permitted_ig.name = item.item_group"
+
+	permitted_items_query = str(
+		frappe.get_list(
+			"Item",
+			fields=["name"],
+			filters={"disabled": 0, "has_variants": 0},
+			order_by=None,
+			limit_page_length=0,
+			distinct=True,
+			run=False,
+		)
+	).strip().rstrip(";")
+
+	conditions = []
+	params = {}
+	if search_text:
+		escaped = _escape_like(search_text)
+		conditions.append("(item.name LIKE %(search)s OR COALESCE(item.item_name, '') LIKE %(search)s)")
+		params["search"] = f"%{escaped}%"
+
+	where_clause = f"WHERE {' AND '.join(conditions)}" if conditions else ""
+	base_from = f"""
+		FROM ({permitted_items_query}) permitted_item
+		INNER JOIN `tabItem` item ON item.name = permitted_item.name
+		{group_join}
+		{where_clause}
+	"""
+
+	total_count = cint(frappe.db.sql(f"SELECT COUNT(*) {base_from}", params)[0][0])
+	effective_size = size if size > 0 else total_count
+	pagination = _build_pagination(page_num, effective_size, total_count)
+
+	rows = []
+	if total_count > 0 and (size == 0 or offset < total_count):
+		limit_sql = "LIMIT %(limit)s OFFSET %(offset)s" if size > 0 else ""
+		query_params = {**params, "limit": size, "offset": offset} if size > 0 else params
+		rows = frappe.db.sql(
+			f"""
+			SELECT
+				item.name AS item_code,
+				COALESCE(NULLIF(item.item_name, ''), item.name) AS item_name,
+				item.item_group,
+				item.stock_uom
+			{base_from}
+			ORDER BY item_name ASC, item.name ASC
+			{limit_sql}
+			""",
+			query_params,
+			as_dict=True,
+		)
+
+	return {
+		"data": rows,
+		"pagination": pagination,
+	}
 
 
 @frappe.whitelist()
@@ -111,7 +212,6 @@ def _fetch_sales_order_items(ctx):
 
 	rows = []
 	if total_count > 0 and ctx.offset < total_count:
-		priority_cutoff_date = str(add_days(getdate(), DELIVERY_PRIORITY_WINDOW_DAYS))
 		raw_rows = frappe.db.sql(
 			f"""
 			SELECT
@@ -133,12 +233,8 @@ def _fetch_sales_order_items(ctx):
 				COALESCE(soi.delivered_qty, 0) AS so_delivered_qty
 			{ctx.base_from}
 			ORDER BY
-				CASE
-					WHEN COALESCE(soi.delivery_date, so.delivery_date) IS NOT NULL
-						AND COALESCE(soi.delivery_date, so.delivery_date) <= %(priority_cutoff_date)s
-					THEN 0
-					ELSE 1
-				END ASC,
+				COALESCE(soi.delivery_date, so.delivery_date) IS NULL ASC,
+				COALESCE(soi.delivery_date, so.delivery_date) ASC,
 				so.creation ASC,
 				so.name ASC,
 				soi.idx ASC,
@@ -147,7 +243,6 @@ def _fetch_sales_order_items(ctx):
 			""",
 			{
 				**ctx.params,
-				"priority_cutoff_date": priority_cutoff_date,
 				"limit": ctx.size,
 				"offset": ctx.offset,
 			},
@@ -265,8 +360,11 @@ def _prepare_query_context(
 	search=None,
 	customer=None,
 	item_code=None,
+	item_name=None,
 	warehouse=None,
 	item_group=None,
+	from_today=0,
+	older_orders=0,
 	include_item_group_scope=False,
 	shortage_only=False,
 ):
@@ -281,9 +379,12 @@ def _prepare_query_context(
 	search = _clean_text(search)
 	customer = _clean_text(customer)
 	item_code = _clean_text(item_code)
+	item_name = _clean_text(item_name)
 	warehouse = _clean_text(warehouse)
 	item_group = _clean_text(item_group)
 	only_pending = bool(sbool(pending_only))
+	only_from_today = bool(sbool(from_today))
+	only_older_orders = bool(sbool(older_orders))
 
 	item_group_join = ""
 	if include_item_group_scope:
@@ -333,6 +434,9 @@ def _prepare_query_context(
 		only_pending=only_pending,
 		search=search,
 		item_code=item_code,
+		item_name=item_name,
+		from_today=only_from_today,
+		older_orders=only_older_orders,
 		shortage_only=shortage_only,
 	)
 	if shortage_only and warehouse:
@@ -383,7 +487,12 @@ def _build_permitted_item_group_query(item_group=""):
 
 
 def _build_pagination(page_num, size, total_count):
-	total_pages = math.ceil(total_count / size) if total_count > 0 else 0
+	if total_count <= 0:
+		total_pages = 0
+	elif size <= 0:
+		total_pages = 1
+	else:
+		total_pages = math.ceil(total_count / size)
 	return {
 		"page": page_num,
 		"page_size": size,
@@ -392,6 +501,15 @@ def _build_pagination(page_num, size, total_count):
 		"has_next": page_num < total_pages,
 		"has_prev": page_num > 1,
 	}
+
+
+def _escape_like(value):
+	return (
+		value[:140]
+		.replace("\\", "\\\\")
+		.replace("%", "\\%")
+		.replace("_", "\\_")
+	)
 
 
 def _clean_text(value):
@@ -420,7 +538,15 @@ def _build_permitted_sales_order_query(company="", customer=""):
 	return str(query).strip().rstrip(";")
 
 
-def _build_item_conditions(only_pending=False, search="", item_code="", shortage_only=False):
+def _build_item_conditions(
+	only_pending=False,
+	search="",
+	item_code="",
+	item_name="",
+	from_today=False,
+	older_orders=False,
+	shortage_only=False,
+):
 	conditions = ["COALESCE(soi.item_code, '') != ''"]
 	params = {}
 
@@ -434,17 +560,24 @@ def _build_item_conditions(only_pending=False, search="", item_code="", shortage
 			"* COALESCE(NULLIF(soi.conversion_factor, 0), 1))"
 		)
 
+	if from_today or older_orders:
+		params["today_date"] = str(getdate())
+		if from_today:
+			conditions.append("COALESCE(soi.delivery_date, so.delivery_date) >= %(today_date)s")
+		if older_orders:
+			conditions.append("COALESCE(soi.delivery_date, so.delivery_date) < %(today_date)s")
+
 	if item_code:
 		conditions.append("soi.item_code = %(item_code)s")
 		params["item_code"] = item_code
 
-	if search:
-		escaped_search = (
-			search[:140]
-			.replace("\\", "\\\\")
-			.replace("%", "\\%")
-			.replace("_", "\\_")
+	if item_name:
+		conditions.append(
+			"COALESCE(NULLIF(item.item_name, ''), NULLIF(soi.item_name, ''), soi.item_code) LIKE %(item_name)s"
 		)
+		params["item_name"] = f"%{_escape_like(item_name)}%"
+
+	if search:
 		conditions.append(
 			"("
 			"so.name LIKE %(search)s "
@@ -454,7 +587,7 @@ def _build_item_conditions(only_pending=False, search="", item_code="", shortage
 			"OR COALESCE(soi.item_name, '') LIKE %(search)s"
 			")"
 		)
-		params["search"] = f"%{escaped_search}%"
+		params["search"] = f"%{_escape_like(search)}%"
 
 	return "WHERE " + " AND ".join(conditions), params
 
