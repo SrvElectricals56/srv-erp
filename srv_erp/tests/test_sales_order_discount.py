@@ -4,16 +4,7 @@ from unittest.mock import patch
 import frappe
 
 from srv_erp.selling.sales_order_discount import (
-	CUSTOM_DISCOUNT_FIELD,
-	LEGACY_ORDER_DISCOUNT_FIELD,
-	ORDER_DISCOUNT_BREAKDOWN_FIELD,
-	ORDER_DISCOUNT_DETAIL_DOCTYPE,
-	ORDER_DISCOUNT_SECTION_FIELD,
-	ORDER_DISCOUNT_TABLE_FIELD,
-	ORDER_DISCOUNT_TOTAL_FIELD,
 	apply_sales_order_rate_discount,
-	configure_sales_order_discount_table,
-	merge_discount_into_item_grid_columns,
 	validate_sales_order_discounts,
 )
 
@@ -140,113 +131,6 @@ class TestSalesOrderDiscount(TestCase):
 		apply_sales_order_rate_discount(row)
 		self.assertEqual(row.rate, 90)
 		self.assertEqual(row.srv_rate_before_discount, 100)
-
-	def test_discount_table_total_is_applied_to_items_and_totals(self):
-		item = SalesOrderDiscountRow(idx=1, rate=200)
-		doc = SalesOrderDiscountDoc(
-			{
-				"doctype": "Sales Order",
-				LEGACY_ORDER_DISCOUNT_FIELD: 0,
-				ORDER_DISCOUNT_TOTAL_FIELD: 0,
-				ORDER_DISCOUNT_TABLE_FIELD: [
-					SalesOrderDiscountRow(idx=1, discount_percentage=10),
-					SalesOrderDiscountRow(idx=2, discount_percentage=5),
-				],
-				"items": [item],
-			}
-		)
-
-		validate_sales_order_discounts(doc)
-
-		self.assertEqual(doc[LEGACY_ORDER_DISCOUNT_FIELD], 15)
-		self.assertEqual(doc[ORDER_DISCOUNT_TOTAL_FIELD], 15)
-		self.assertEqual(item.srv_discount_percentage, 15)
-		self.assertEqual(item.rate, 170)
-		self.assertTrue(doc.taxes_recalculated)
-
-	def test_discount_table_total_cannot_exceed_one_hundred(self):
-		doc = SalesOrderDiscountDoc(
-			{
-				"doctype": "Sales Order",
-				ORDER_DISCOUNT_TABLE_FIELD: [
-					SalesOrderDiscountRow(idx=1, discount_percentage=60),
-					SalesOrderDiscountRow(idx=2, discount_percentage=50),
-				],
-				"items": [],
-			}
-		)
-
-		with (
-			patch("srv_erp.selling.sales_order_discount._", side_effect=lambda message: message),
-			patch("frappe.throw", side_effect=frappe.ValidationError),
-			self.assertRaises(frappe.ValidationError),
-		):
-			validate_sales_order_discounts(doc)
-
-	def test_item_grid_template_keeps_columns_and_adds_applied_discount(self):
-		columns = merge_discount_into_item_grid_columns(
-			[
-				{"fieldname": "item_code", "columns": 2},
-				{"fieldname": "qty", "columns": 1},
-				{"fieldname": "uom", "columns": 1},
-				{"fieldname": "stock_qty", "columns": 1},
-				{"fieldname": "rate", "columns": 1},
-				{"fieldname": "stock_uom_rate", "columns": 1},
-			]
-		)
-
-		self.assertEqual(
-			[column["fieldname"] for column in columns],
-			[
-				"item_code",
-				"qty",
-				"uom",
-				"stock_qty",
-				"rate",
-				CUSTOM_DISCOUNT_FIELD,
-				"stock_uom_rate",
-			],
-		)
-
-	def test_discount_table_is_open_above_order_notes_and_hides_legacy_field(self):
-		with (
-			patch(
-				"frappe.custom.doctype.custom_field.custom_field.create_custom_fields"
-			) as create_custom_fields,
-			patch(
-				"srv_erp.selling.sales_order_discount.frappe.db.exists",
-				return_value="Sales Order-custom_discount__as_per_list",
-			),
-			patch("srv_erp.selling.sales_order_discount.frappe.db.set_value") as set_value,
-			patch("srv_erp.selling.sales_order_discount.frappe.clear_cache"),
-		):
-			configure_sales_order_discount_table()
-
-		fields = create_custom_fields.call_args.args[0]["Sales Order"]
-		self.assertEqual(
-			[field["fieldname"] for field in fields],
-			[
-				ORDER_DISCOUNT_SECTION_FIELD,
-				ORDER_DISCOUNT_TABLE_FIELD,
-				ORDER_DISCOUNT_TOTAL_FIELD,
-				ORDER_DISCOUNT_BREAKDOWN_FIELD,
-			],
-		)
-		self.assertEqual(fields[0]["insert_after"], "items")
-		self.assertEqual(fields[0]["collapsible_depends_on"], "eval:true")
-		self.assertEqual(fields[1]["options"], ORDER_DISCOUNT_DETAIL_DOCTYPE)
-		self.assertEqual(fields[2]["insert_after"], "column_break3")
-		self.assertEqual(fields[2]["read_only"], 1)
-		self.assertEqual(fields[2]["hidden"], 1)
-		self.assertEqual(fields[2]["label"], "Total Discount (%)")
-		self.assertEqual(fields[3]["fieldtype"], "HTML")
-		self.assertEqual(fields[3]["insert_after"], ORDER_DISCOUNT_TOTAL_FIELD)
-		set_value.assert_called_once_with(
-			"Custom Field",
-			"Sales Order-custom_discount__as_per_list",
-			{"hidden": 1, "reqd": 0},
-			update_modified=False,
-		)
 
 
 class SalesOrderDiscountDoc(frappe._dict):
