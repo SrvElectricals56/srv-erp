@@ -26,8 +26,9 @@ def get_sales_order_items(
 	warehouse=None,
 	from_today=0,
 	older_orders=0,
+	shortage_only=1,
 ):
-	"""Return paginated Sales Order items where available stock is less than pending qty."""
+	"""Return paginated Sales Order items (by default only where available stock is less than pending qty)."""
 	ctx = _prepare_query_context(
 		page=page,
 		page_size=page_size,
@@ -40,7 +41,7 @@ def get_sales_order_items(
 		warehouse=warehouse,
 		from_today=from_today,
 		older_orders=older_orders,
-		shortage_only=True,
+		shortage_only=_parse_bool_flag(shortage_only, default=True),
 	)
 	return _fetch_sales_order_items(ctx)
 
@@ -61,8 +62,9 @@ def get_sales_order_items_by_item_group(
 	warehouse=None,
 	from_today=0,
 	older_orders=0,
+	shortage_only=1,
 ):
-	"""Return paginated Sales Order items scoped to a permitted Item Group where stock is short."""
+	"""Return paginated Sales Order items scoped to a permitted Item Group (shortage-only by default)."""
 	ctx = _prepare_query_context(
 		page=page,
 		page_size=page_size,
@@ -77,7 +79,7 @@ def get_sales_order_items_by_item_group(
 		from_today=from_today,
 		older_orders=older_orders,
 		include_item_group_scope=True,
-		shortage_only=True,
+		shortage_only=_parse_bool_flag(shortage_only, default=True),
 	)
 	return _fetch_sales_order_items(ctx)
 
@@ -514,6 +516,12 @@ def _escape_like(value):
 
 def _clean_text(value):
 	return str(value).strip() if value is not None else ""
+
+
+def _parse_bool_flag(value, default=False):
+	if value is None or (isinstance(value, str) and not value.strip()):
+		return default
+	return bool(sbool(value))
 
 
 def _build_permitted_sales_order_query(company="", customer=""):

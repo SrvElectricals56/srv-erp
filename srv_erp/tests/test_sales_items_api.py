@@ -726,6 +726,18 @@ class TestSalesItemsApiIntegration(FrappeTestCase):
 			{so_pending.name, so_enough_stock.name, so_delivered.name},
 		)
 
+		# shortage_only=0 / "false" includes items with enough stock
+		with_enough_res = sales_items_api.get_sales_order_items(
+			company=self.company,
+			pending_only=1,
+			shortage_only="false",
+			page_size=20,
+		)
+		self.assertEqual(
+			{r["sales_order"] for r in with_enough_res["data"]},
+			{so_pending.name, so_enough_stock.name},
+		)
+
 		# Search, customer, and item_code filters
 		search_res = sales_items_api.get_sales_order_items(
 			company=self.company,
@@ -1037,8 +1049,8 @@ class TestSalesItemsApiIntegration(FrappeTestCase):
 			transaction_date="2026-12-02",
 			delivery_date="2026-12-04",
 		)
-		# Enough stock for item_c (10 >= 5) -> always excluded
-		self._create_sales_order(
+		# Enough stock for item_c (10 >= 5) -> excluded when shortage_only=1 (default), included when shortage_only=false
+		so_c = self._create_sales_order(
 			customer=self.customer_2,
 			item_code=item_c,
 			qty=5,
@@ -1055,6 +1067,18 @@ class TestSalesItemsApiIntegration(FrappeTestCase):
 			pending_only=0,
 		)
 		self.assertEqual([r["sales_order"] for r in leaf_res["data"]], [so_a.name])
+
+		leaf_with_stock_res = sales_items_api.get_sales_order_items_by_item_group(
+			item_group=child_a,
+			company=self.company,
+			customer=self.customer_2,
+			pending_only=1,
+			shortage_only="false",
+		)
+		self.assertEqual(
+			{r["sales_order"] for r in leaf_with_stock_res["data"]},
+			{so_a.name, so_c.name},
+		)
 		self.assertEqual(
 			set(leaf_res["data"][0].keys()),
 			{
