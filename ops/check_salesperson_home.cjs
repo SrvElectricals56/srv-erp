@@ -54,6 +54,9 @@ const root = path.resolve(__dirname, "..");
         set_route: (...route) => (window.lastRoute = route),
         views: {
           Workspace: class {
+            async setup_pages() {
+              frappe.workspaces = { stock: { title: "Stock", public: 1 } };
+            }
             show() {
               window.originalCalled = true;
             }
@@ -74,6 +77,13 @@ const root = path.resolve(__dirname, "..");
     await page.addStyleTag({
       path: path.join(root, "srv_erp/public/css/salesperson_home.css"),
     });
+    // Use Frappe's real workspace route conversion, including a missing Home map.
+    const routerSource = fs.readFileSync(path.join(root, "../frappe/frappe/public/js/frappe/router.js"), "utf8");
+    const conversion = routerSource.slice(routerSource.indexOf("async convert_to_standard_route(route) {"), routerSource.indexOf("\n\tdoctype_route_exist(route)"));
+    await page.evaluate((conversion) => {
+      frappe.workspaces = { stock: { title: "Stock", public: 1 } };
+      frappe.router = { routes: {}, ...eval("({" + conversion + "})") };
+    }, conversion);
     await page.addScriptTag({
       path: path.join(root, "srv_erp/public/js/salesperson_home.js"),
     });
@@ -93,6 +103,29 @@ const root = path.resolve(__dirname, "..");
         .filter({ hasText: "50000" })
         .waitFor();
       assert.equal(await page.locator(".salesperson-home-tile").count(), 12);
+      await page.evaluate(async () => { await frappe.workspace.setup_pages(); });
+      assert.deepEqual(await page.evaluate(() => frappe.router.convert_to_standard_route(["home"])), ["Workspaces", "Home"]);
+      assert.deepEqual(await page.evaluate(() => frappe.router.convert_to_standard_route(["stock"])), ["Workspaces", "Stock"]);
+      await page.evaluate(() => { frappe.get_route = () => ["Workspaces", "Stock"]; });
+      await page.locator(".salesperson-home-link").click();
+      assert.deepEqual(await page.evaluate(() => window.lastRoute), ["home"]);
+      await page.evaluate(() => { frappe.get_route = () => ["Workspaces", "Home"]; });
+
+
+      await page.getByRole("button", { name: "Hide Opening Balance", exact: true }).click();
+      assert.equal(await page.locator('[data-metric="Opening Balance"]').isVisible(), false);
+      assert.equal(await page.locator('[data-metric="Closing Balance"]').isVisible(), true);
+      assert.equal(await page.locator('[data-metric="Total Earn Points"]').isVisible(), true);
+      await page.evaluate(() => frappe.workspace.show());
+      await page.getByRole("button", { name: "Show Opening Balance", exact: true }).waitFor();
+      assert.equal(await page.locator('[data-metric="Opening Balance"]').isVisible(), false);
+      assert.equal(await page.locator('[data-metric="Closing Balance"]').isVisible(), true);
+      await page.getByRole("button", { name: "Hide Closing Balance", exact: true }).click();
+      assert.equal(await page.locator('[data-metric="Closing Balance"]').isVisible(), false);
+      await page.getByRole("button", { name: "Show Closing Balance", exact: true }).click();
+      await page.getByRole("button", { name: "Show Opening Balance", exact: true }).click();
+      await page.locator('[data-metric="Closing Balance"]').filter({ hasText: "50000" }).waitFor();
+      assert.equal(await page.locator('[data-metric="Opening Balance"]').isVisible(), true);
       assert.equal(await page.locator(".original").isVisible(), false);
       assert.equal(await page.locator("aside").isVisible(), true);
       assert.equal(await page.locator(".salesperson-home-metric").count(), 3);

@@ -759,3 +759,52 @@ srv_erp.overdues.Page = class {
 		dialog.show();
 	}
 };
+
+// Extend the shared register with due-date balance cards, keeping the stage
+// implementation intact so its permission and navigation updates merge cleanly.
+srv_erp.overdues.Page = class extends srv_erp.overdues.Page {
+	dueAge(row) {
+		return Math.max(0, (Date.parse(this.data.report_date) - Date.parse(row.due_date)) / 86400000);
+	}
+	filtered() {
+		const query = (this.local.search.get_value() || "").trim().toLocaleLowerCase();
+		const age = this.local.age.get_value() || "Any age";
+		const minimum = Math.max(0, Number(this.local.minimum.get_value()) || 0);
+		return this.rows.filter(
+			(row) =>
+				this.matchesStatus(row) &&
+				(!query ||
+					`${row.customer} ${row.customer_name} ${row.voucher_no} ${
+						row.reference_no || ""
+					} ${row.sales_person}`
+						.toLocaleLowerCase()
+						.includes(query)) &&
+				(age === "Any age" ||
+					(row.outstanding > 0 && this.bucket(this.dueAge(row)) === age)) &&
+				row.outstanding >= minimum
+		);
+	}
+	render() {
+		super.render();
+		if (!this.data) return;
+		// Group unpaid balances by due-date age, retaining all filters except the selected bucket.
+		const selected = this.local.age.get_value();
+		const bucketRows = this.rows.filter(
+			(row) => row.outstanding > 0 && this.matchesStatus(row) && this.matchesWithoutAge(row)
+		);
+		this.$ageing.html(
+			this.buckets
+				.map((bucket) => {
+					const entries = bucketRows.filter((row) => this.bucket(this.dueAge(row)) === bucket);
+					const remaining = entries.reduce((sum, row) => sum + row.outstanding, 0);
+					const pending = entries.reduce((sum, row) => sum + row.overdue, 0);
+					return `<button type="button" class="overdues-age ${
+						selected === bucket ? "active" : ""
+					}" data-bucket="${bucket}" aria-pressed="${selected === bucket}"><span>${bucket} ${__("days since due date")}</span>
+					<span class="overdues-age-label">${__("Remaining amount")}</span><strong>${this.money(remaining)}</strong>
+					<span class="overdues-age-label">${__("Overdue pending")}</span><strong>${this.money(pending)}</strong></button>`;
+				})
+				.join("")
+		);
+	}
+};
