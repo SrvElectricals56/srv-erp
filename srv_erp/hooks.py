@@ -36,6 +36,7 @@ app_include_css = [
 ]
 app_include_js = [
 	"erp_shortcuts.bundle.js",
+	"/assets/srv_erp/js/home_dashboard.js?v=20261207-1",
 	"/assets/srv_erp/js/home_collections.js?v=20261121-4",
 	"/assets/srv_erp/js/salesperson_home.js?v=20261123-1",
 	"/assets/srv_erp/js/sales_person_defaults.js",
@@ -47,6 +48,7 @@ app_include_js = [
 ]
 
 boot_session = [
+	"srv_erp.home_dashboard.add_access_to_boot",
 	"srv_erp.smart_dsr.access.add_access_to_boot",
 	"srv_erp.overdues_permissions.add_access_to_boot",
 	"srv_erp.smart_dsr.home.boot_session",
@@ -86,7 +88,12 @@ doctype_js = {
 	"Item Attribute": "public/js/item_attribute_variant_sync.js",
 	"Brand": ["public/js/item_attribute_variant_sync.js", "public/js/brand_variant_rules.js"],
 	"Item Price": "public/js/item_price.js",
-	"Sales Order": ["public/js/sales_order.js", "public/smart_dsr/sales_order_return.js"],
+	"Item Expense": "public/js/item_expense.js",
+		"Sales Order": [
+		"public/js/sales_order.js",
+		"public/js/sales_order_autosave.js",
+		"public/smart_dsr/sales_order_return.js",
+	],
 	"Purchase Receipt": [
 		"public/js/package_barcode/namespace.js",
 		"public/js/package_barcode/stock_table_display.js",
@@ -180,7 +187,10 @@ doctype_list_js = {
 on_session_creation = "srv_erp.user_occasions.on_session_creation"
 
 # before_install = "srv_erp.install.before_install"
-after_install = "srv_erp.install.after_install"
+after_install = [
+	"srv_erp.install.after_install",
+	"srv_erp.user_email_verification.setup_email_verification",
+]
 before_migrate = "srv_erp.install.before_migrate"
 after_migrate = ["srv_erp.install.after_migrate"]
 
@@ -285,7 +295,10 @@ doc_events = {
 		"on_update": "srv_erp.item.variant_auto_creation.handle_item_attribute_update",
 	},
 	"Brand": {
-		"validate": "srv_erp.item.variant_auto_creation.validate_brand_abbreviation",
+		"validate": [
+			"srv_erp.item.variant_auto_creation.validate_brand_abbreviation",
+			"srv_erp.srv_erp.doctype.brand_schedule_date.brand_schedule_date.validate_brand_schedule_dates",
+		],
 		"on_update": "srv_erp.item.variant_auto_creation.handle_brand_update",
 		"on_trash": "srv_erp.item.variant_auto_creation.handle_brand_delete",
 	},
@@ -346,6 +359,9 @@ scheduler_events = {
 		"srv_erp.customer.personal_date_reminders.send_personal_date_reminders",
 	],
 	"cron": {
+		"0 0 * * *": [
+			"srv_erp.stock.safety_stock_alerts.check_safety_stock_levels",
+		],
 		"*/5 * * * *": [
 			"srv_erp.smart_dsr.api.check_tracking",
 			"srv_erp.smart_dsr.api.check_night_tracking",
@@ -518,3 +534,8 @@ doc_events["User"] = {
 
 # Scope login landing and Desk home to Sales Person users only.
 after_request = ["srv_erp.smart_dsr.home.login_home"]
+# Verify ownership of the email before a new User is inserted.
+app_include_js.append("/assets/srv_erp/js/user_email_verification.js?v=20261203-user-audit-1")
+doc_events["User"]["before_insert"] = "srv_erp.user_email_verification.validate_new_user"
+
+after_migrate.append("srv_erp.user_email_verification.setup_email_verification")

@@ -32,6 +32,7 @@ VARIANT_SPECIFIC_FIELDS = {
 	"default_item_manufacturer",
 	"default_manufacturer_part_no",
 	"total_projected_qty",
+	"safety_stock",
 }
 VARIANT_ITEM_NAME_FIELD = "item_name"
 VARIANT_EDITABLE_FIELDS = {"disabled"}
@@ -41,7 +42,7 @@ def validate_template_controlled_variant_fields(doc, method=None):
 	if not doc.variant_of:
 		return
 
-	template = frappe.get_cached_doc("Item", doc.variant_of)
+	template = frappe.get_doc("Item", doc.variant_of)
 	controlled_fields = get_template_controlled_variant_fields(doc)
 	if not controlled_fields:
 		return
@@ -261,3 +262,19 @@ def has_item_group_changed(doc) -> bool:
 		return False
 
 	return previous.item_group != doc.item_group
+
+
+def ensure_safety_stock_variant_independent():
+	"""Keep Safety Stock per-variant by removing it from Item Variant Settings copy list."""
+	if not frappe.db.exists("DocType", "Item Variant Settings"):
+		return
+
+	settings = frappe.get_single("Item Variant Settings")
+	filtered = [row for row in (settings.fields or []) if row.field_name != "safety_stock"]
+	if len(filtered) == len(settings.fields or []):
+		return
+
+	settings.set("fields", filtered)
+	settings.flags.ignore_permissions = True
+	settings.save()
+	frappe.clear_document_cache("Item Variant Settings", "Item Variant Settings")
