@@ -585,10 +585,6 @@ function user_cannot_self_approve(frm) {
 }
 
 function refresh_sales_order_item_approval_indicator(frm) {
-	// Draft preparation and autosaves stay quiet. Show approval guidance once
-	// the user has explicitly sent the saved order for review.
-	if (!frm.doc.custom_order_sent_for_review) 
-		return;
 	if (frm.doc.docstatus !== 0) {
 		return;
 	}
@@ -655,37 +651,6 @@ function refresh_sales_order_item_approval_indicator(frm) {
 	frm.dashboard.set_headline_alert(message, is_rejected ? "red" : "orange", true);
 }
 
-async function apply_brand_schedule_delivery_date(frm) {
-	if (!frm?.doc || frm.doc.docstatus !== 0) {
-		return;
-	}
-
-	const brand = frm.doc[sales_order_brand_field];
-	const request_id = (frm.__srv_brand_schedule_req_id =
-		(frm.__srv_brand_schedule_req_id || 0) + 1);
-
-	if (!brand) {
-		return;
-	}
-
-	const response = await frappe.call({
-		method: "srv_erp.selling.sales_order.get_next_brand_available_date",
-		args: { brand },
-	});
-
-	if (
-		request_id !== frm.__srv_brand_schedule_req_id ||
-		frm.doc.docstatus !== 0 ||
-		frm.doc[sales_order_brand_field] !== brand
-	) {
-		return;
-	}
-
-	if (response?.message) {
-		await frm.set_value("delivery_date", response.message);
-	}
-}
-
 frappe.ui.form.on("Sales Order", {
 	setup(frm) {
 		setup_sales_order_brand_filter(frm);
@@ -713,13 +678,9 @@ frappe.ui.form.on("Sales Order", {
 		refresh_sales_order_items_grid(frm);
 		add_delivery_item_filter_button(frm);
 	},
-	srv_order_review_ready(frm) {
-		refresh_sales_order_item_approval_indicator(frm);
-	},
 
-	async brand_filter(frm) {
+	brand_filter(frm) {
 		setup_sales_order_brand_filter(frm);
-		await apply_brand_schedule_delivery_date(frm);
 	},
 
 	branding_type(frm) {

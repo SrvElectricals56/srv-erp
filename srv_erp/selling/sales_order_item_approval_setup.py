@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import frappe
 from frappe.custom.doctype.custom_field.custom_field import create_custom_fields
-from srv_erp.selling.sales_order_autosave import REVIEW_FIELD
+
 from srv_erp.selling.sales_order_item_approval import (
 	ACTION_APPROVE,
 	ACTION_SUBMIT,
@@ -154,16 +154,6 @@ def create_sales_order_item_approval_custom_fields():
 	create_custom_fields(
 		{
 			SALES_ORDER: [
-				{
-					"fieldname": REVIEW_FIELD,
-					"fieldtype": "Check",
-					"label": "Order Sent for Review",
-					"default": "0",
-					"hidden": 1,
-					"read_only": 1,
-					"no_copy": 1,
-					"insert_after": "workflow_state",
-				},
 				{
 					"fieldname": "custom_item_approval_section",
 					"fieldtype": "Section Break",

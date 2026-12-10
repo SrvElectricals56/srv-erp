@@ -18,8 +18,6 @@
         "uom",
         "qty",
         "expense",
-        "totals",
-        "totals_column_break",
         "total_cost"
     ],
     "fields": [
@@ -39,24 +37,12 @@
         {
             "fieldname": "qty",
             "fieldtype": "Int",
-            "label": "Qty",
-            "default": 1
+            "label": "Qty"
         },
         {
-            "fieldname": "totals",
-            "fieldtype": "Section Break",
-            "label": "Costs"
-        },
-        {
-            "fieldname": "totals_column_break",
-            "fieldtype": "Column Break",
-            "width": "30%"
-        },
-        {
-            "bold": 1,
             "fieldname": "total_cost",
-            "fieldtype": "Currency",
-            "label": "Total Cost",
+            "fieldtype": "Float",
+            "label": "Cost breakdown",
             "read_only": 1
         },
         {

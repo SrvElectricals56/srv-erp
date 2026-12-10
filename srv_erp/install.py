@@ -6,7 +6,6 @@ from srv_erp.item.variant_auto_creation import (
 	set_srv_settings_defaults,
 	sync_brand_master_values_to_attribute,
 )
-from srv_erp.item.variant_field_sync import ensure_safety_stock_variant_independent
 from srv_erp.masters.setup import (
 	activate_dynamic_item_creation,
 	ensure_masters_roles,
@@ -79,8 +78,6 @@ def after_install():
 	set_srv_settings_defaults()
 	setup_sales_order_item_approval()
 	sync_brand_master_values_to_attribute()
-	ensure_safety_stock_variant_independent()
-	cleanup_safety_stock_list_view_settings()
 	ensure_home_workspace_shortcuts()
 	# Installation does not run after_migrate hooks. Initialize the same additive
 	# Smart DSR fields, settings, roles, and indexes on a fresh site.
@@ -122,8 +119,6 @@ def after_migrate():
 	setup_sales_order_item_approval()
 	sync_brand_master_values_to_attribute()
 	migrate_production_items()
-	ensure_safety_stock_variant_independent()
-	cleanup_safety_stock_list_view_settings()
 	ensure_home_workspace_shortcuts()
 
 
@@ -148,14 +143,6 @@ def create_brand_custom_fields():
 					"in_list_view": 1,
 					"in_standard_filter": 1,
 					"label": "Disabled",
-				},
-				{
-					"description": "Available schedule dates for this brand used when populating Sales Order dates.",
-					"fieldname": "brand_schedule_date",
-					"fieldtype": "Table",
-					"insert_after": "disabled",
-					"label": "Brand Schedule Dates",
-					"options": "Brand Schedule Date",
 				},
 			],
 		},
@@ -440,21 +427,3 @@ def set_package_barcode_settings_defaults():
 		frappe.db.set_single_value(
 			"Barcode Settings", "package_barcode_default_qty_entry_rule", QTY_RULE_ALLOW_MANUAL
 		)
-
-
-def cleanup_safety_stock_list_view_settings():
-	"""Drop stale List View Settings and in_list_view Property Setters for Safety Stock Alert."""
-	fields = frappe.db.get_value("List View Settings", "Safety Stock Alert", "fields")
-	if fields and '"item_code"' in fields:
-		frappe.delete_doc("List View Settings", "Safety Stock Alert", ignore_permissions=True)
-
-	property_setters = frappe.get_all(
-		"Property Setter",
-		filters={"doc_type": "Safety Stock Alert", "property": "in_list_view"},
-		pluck="name",
-	)
-	for name in property_setters:
-		frappe.delete_doc("Property Setter", name, ignore_permissions=True)
-
-	if fields or property_setters:
-		frappe.clear_cache(doctype="Safety Stock Alert")

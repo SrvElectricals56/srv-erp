@@ -1,9 +1,6 @@
-import calendar
-import datetime
-
 import frappe
 from frappe import _
-from frappe.utils import add_days, cint, getdate, today
+from frappe.utils import cint
 
 
 def validate_no_pending_sales_order(doc, method=None):
@@ -154,43 +151,3 @@ def validate_sales_order_item_brand(item_code, brand):
         "allowed": False,
         "reason": variant_brand,
     }
-
-
-@frappe.whitelist()
-def get_next_brand_available_date(brand: str | None = None) -> str | None:
-	"""Return the earliest recurring monthly date >= today + 10 days for the given Brand."""
-	frappe.has_permission("Sales Order", "read", throw=True)
-
-	if not brand:
-		return None
-
-	raw_days = frappe.get_all(
-		"Brand Schedule Date",
-		filters={
-			"parent": brand,
-			"parenttype": "Brand",
-			"parentfield": "brand_schedule_date",
-		},
-		pluck="day_of_month",
-	)
-	days = sorted({cint(d) for d in raw_days if 1 <= cint(d) <= 31})
-	if not days:
-		return None
-
-	min_date = getdate(add_days(today(), 10))
-	start_month_index = min_date.year * 12 + (min_date.month - 1)
-
-	# Check up to 12 months ahead so days like 29/30/31 skip shorter months cleanly.
-	for offset in range(13):
-		year, zero_based_month = divmod(start_month_index + offset, 12)
-		month = zero_based_month + 1
-		max_day = calendar.monthrange(year, month)[1]
-
-		for day in days:
-			if day > max_day:
-				continue
-			candidate = datetime.date(year, month, day)
-			if candidate >= min_date:
-				return candidate.isoformat()
-
-	return None
