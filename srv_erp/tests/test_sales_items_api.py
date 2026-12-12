@@ -428,6 +428,51 @@ class TestSalesItemsApiUnit(TestCase):
 		)
 		self.assertEqual(db.sql.call_args_list[0].args[1]["search"], "%Item%")
 
+	def test_v2_rejects_invalid_stock_status(self):
+		with (
+			patch.object(sales_items_api.frappe, "has_permission", return_value=True),
+			patch.object(sales_items_api.frappe, "throw", side_effect=frappe.ValidationError),
+		):
+			with self.assertRaises(frappe.ValidationError):
+				sales_items_api.get_sales_order_items_v2(stock_status="invalid")
+
+	def test_v2_serializes_fifo_allocation_fields(self):
+		row = frappe._dict(
+			sales_order="SO-0002",
+			sales_order_item="row-2",
+			transaction_date=date(2026, 12, 10),
+			delivery_date=date(2026, 12, 11),
+			status="To Deliver and Bill",
+			company="SRV Electricals",
+			customer="CUST-2",
+			customer_name="Customer Two",
+			item_code="ITEM-1",
+			item_name="Item One",
+			uom="Box",
+			stock_uom="PC",
+			conversion_factor=10.0,
+			warehouse="Stores - SE",
+			so_requested_qty=10.0,
+			so_delivered_qty=0.0,
+			pending_qty=100.0,
+			available_qty=100.0,
+			projected_qty=-100.0,
+			cum_pending_qty=200.0,
+			total_item_pending_qty=200.0,
+		)
+		serialized = sales_items_api._serialize_v2_row(row)
+		self.assertEqual(serialized["allocated_qty"], 0.0)
+		self.assertEqual(serialized["remaining_stock_qty"], 0.0)
+		self.assertEqual(serialized["shortfall_qty"], 100.0)
+		self.assertEqual(serialized["total_item_pending_qty"], 200.0)
+		self.assertEqual(serialized["stock_status"], "pending")
+
+		covered = sales_items_api._serialize_v2_row(frappe._dict({**row, "cum_pending_qty": 100.0}))
+		self.assertEqual(covered["allocated_qty"], 100.0)
+		self.assertEqual(covered["remaining_stock_qty"], 100.0)
+		self.assertEqual(covered["shortfall_qty"], 0.0)
+		self.assertEqual(covered["stock_status"], "completed")
+
 
 class TestSalesItemsApiIntegration(FrappeTestCase):
 	@classmethod
@@ -1206,3 +1251,185 @@ class TestSalesItemsApiIntegration(FrappeTestCase):
 
 		search_items = sales_items_api.get_items(search="SIA Group Item A")
 		self.assertEqual([row["item_code"] for row in search_items["data"]], [item_a])
+
+	def test_v2_fifo_from_today_and_older_priority_b_with_completed_split(self):
+		v2_group = "_Test SIA V2 Group"
+		if not frappe.db.exists("Item Group", v2_group):
+			frappe.get_doc(
+				{
+					"doctype": "Item Group",
+					"item_group_name": v2_group,
+					"parent_item_group": "All Item Groups",
+					"is_group": 0,
+				}
+			).insert()
+
+		v2_item = make_item(
+			"_Test SIA V2 Item",
+			{"is_stock_item": 1, "stock_uom": "Nos", "item_group": v2_group},
+		).name
+
+		# Stock = 120 Nos
+		# Today = 2026-12-11
+		so_older_1 = self._create_sales_order(
+			customer=self.customer_1,
+			item_code=v2_item,
+			qty=20,
+			warehouse=self.warehouse_1,
+			transaction_date="2026-12-01",
+			delivery_date="2026-12-08",
+		)
+		so_older_2 = self._create_sales_order(
+			customer=self.customer_2,
+			item_code=v2_item,
+			qty=50,
+			warehouse=self.warehouse_1,
+			transaction_date="2026-12-02",
+			delivery_date="2026-12-09",
+		)
+		so_today = self._create_sales_order(
+			customer=self.customer_1,
+			item_code=v2_item,
+			qty=100,
+			warehouse=self.warehouse_1,
+			transaction_date="2026-12-11",
+			delivery_date="2026-12-11",
+		)
+		so_future = self._create_sales_order(
+			customer=self.customer_2,
+			item_code=v2_item,
+			qty=50,
+			warehouse=self.warehouse_1,
+			transaction_date="2026-12-11",
+			delivery_date="2026-12-15",
+		)
+		self._upsert_bin(v2_item, self.warehouse_1, actual_qty=120, projected_qty=-100)
+
+		with patch.object(
+			sales_items_api,
+			"getdate",
+			side_effect=lambda *a: date(2026, 12, 11) if not a else frappe.utils.getdate(*a),
+		):
+			# 1. from_today=1: simple FIFO across >= today (today takes 100, future gets remaining 20 & is short 30)
+			today_completed = sales_items_api.get_sales_order_items_v2(
+				company=self.company,
+				item_code=v2_item,
+				from_today=1,
+				stock_status="completed",
+			)
+			self.assertEqual([r["sales_order"] for r in today_completed["data"]], [so_today.name])
+			self.assertEqual(today_completed["data"][0]["allocated_qty"], 100.0)
+			self.assertEqual(today_completed["data"][0]["shortfall_qty"], 0.0)
+			self.assertEqual(today_completed["data"][0]["stock_status"], "completed")
+
+			today_pending = sales_items_api.get_sales_order_items_v2(
+				company=self.company,
+				item_code=v2_item,
+				from_today=1,
+				stock_status="pending",
+			)
+			self.assertEqual([r["sales_order"] for r in today_pending["data"]], [so_future.name])
+			self.assertEqual(today_pending["data"][0]["remaining_stock_qty"], 20.0)
+			self.assertEqual(today_pending["data"][0]["allocated_qty"], 20.0)
+			self.assertEqual(today_pending["data"][0]["shortfall_qty"], 30.0)
+			self.assertEqual(today_pending["data"][0]["stock_status"], "pending")
+
+			# Customer filter runs AFTER FIFO so customer_2 still sees customer_1's today allocation
+			today_cust2 = sales_items_api.get_sales_order_items_v2(
+				company=self.company,
+				item_code=v2_item,
+				customer=self.customer_2,
+				from_today=1,
+				stock_status="pending",
+			)
+			self.assertEqual([r["sales_order"] for r in today_cust2["data"]], [so_future.name])
+			self.assertEqual(today_cust2["data"][0]["allocated_qty"], 20.0)
+			self.assertEqual(today_cust2["data"][0]["shortfall_qty"], 30.0)
+
+			# 2. from_today=0: Priority B allocation (today=100 -> older_1=20 -> older_2=50 -> future=50),
+			#    and returns ONLY delivery_date < today (older_1 & older_2)
+			older_completed = sales_items_api.get_sales_order_items_by_item_group_v2(
+				item_group=v2_group,
+				company=self.company,
+				from_today=0,
+				stock_status="completed",
+			)
+			self.assertEqual([r["sales_order"] for r in older_completed["data"]], [so_older_1.name])
+			self.assertEqual(older_completed["data"][0]["remaining_stock_qty"], 20.0)
+			self.assertEqual(older_completed["data"][0]["allocated_qty"], 20.0)
+			self.assertEqual(older_completed["data"][0]["shortfall_qty"], 0.0)
+
+			older_pending = sales_items_api.get_sales_order_items_by_item_group_v2(
+				item_group=v2_group,
+				company=self.company,
+				from_today=0,
+				stock_status="pending",
+			)
+			self.assertEqual([r["sales_order"] for r in older_pending["data"]], [so_older_2.name])
+			self.assertEqual(older_pending["data"][0]["remaining_stock_qty"], 0.0)
+			self.assertEqual(older_pending["data"][0]["allocated_qty"], 0.0)
+			self.assertEqual(older_pending["data"][0]["shortfall_qty"], 50.0)
+
+			older_all = sales_items_api.get_sales_order_items_by_item_group_v2(
+				item_group=v2_group,
+				company=self.company,
+				from_today=0,
+				stock_status="all",
+			)
+			self.assertEqual(
+				[(r["sales_order"], r["stock_status"]) for r in older_all["data"]],
+				[(so_older_1.name, "completed"), (so_older_2.name, "pending")],
+			)
+
+		# 3. Item Group User Permission is enforced on get_sales_order_items_by_item_group_v2
+		test_user = "sia-v2-supervisor@example.com"
+		if not frappe.db.exists("User", test_user):
+			with patch("srv_erp.user_email_verification._check_otp"):
+				frappe.get_doc(
+					{
+						"doctype": "User",
+						"email": test_user,
+						"first_name": "SIA V2 Supervisor",
+						"send_welcome_email": 0,
+						"roles": [
+							{"role": "Stock User"},
+							{"role": "SRV Production Supervisor"},
+						],
+					}
+				).insert()
+
+		# Use an existing Item Group not matching v2_group to verify isolation
+		other_group = "_Test SIA V2 Denied Group"
+		if not frappe.db.exists("Item Group", other_group):
+			frappe.get_doc(
+				{
+					"doctype": "Item Group",
+					"item_group_name": other_group,
+					"parent_item_group": "All Item Groups",
+					"is_group": 0,
+				}
+			).insert()
+		frappe.get_doc(
+			{
+				"doctype": "User Permission",
+				"user": test_user,
+				"allow": "Item Group",
+				"for_value": other_group,
+				"apply_to_all_doctypes": 1,
+			}
+		).insert()
+
+		frappe.set_user(test_user)
+		with patch.object(
+			sales_items_api,
+			"getdate",
+			side_effect=lambda *a: date(2026, 12, 11) if not a else frappe.utils.getdate(*a),
+		):
+			denied_res = sales_items_api.get_sales_order_items_by_item_group_v2(
+				item_group=v2_group,
+				company=self.company,
+				from_today=0,
+				stock_status="all",
+			)
+		self.assertEqual(denied_res["data"], [])
+		self.assertEqual(denied_res["pagination"]["total_count"], 0)

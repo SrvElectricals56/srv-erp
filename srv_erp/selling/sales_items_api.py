@@ -48,6 +48,77 @@ def get_sales_order_items(
 
 @frappe.whitelist()
 @frappe.read_only()
+def get_sales_order_items_v2(
+	page=1,
+	page_size=DEFAULT_PAGE_SIZE,
+	company=None,
+	pending_only=1,
+	from_today=0,
+	stock_status="pending",
+	search=None,
+	customer=None,
+	item_code=None,
+	item_name=None,
+	item_group=None,
+	item_group_id=None,
+	warehouse=None,
+):
+	"""Return paginated Sales Order items with FIFO stock allocation and pending/completed split."""
+	resolved_group = item_group if _clean_text(item_group) else item_group_id
+	return _fetch_sales_order_items_v2(
+		page=page,
+		page_size=page_size,
+		company=company,
+		pending_only=pending_only,
+		from_today=from_today,
+		stock_status=stock_status,
+		search=search,
+		customer=customer,
+		item_code=item_code,
+		item_name=item_name,
+		item_group=resolved_group,
+		warehouse=warehouse,
+		include_item_group_scope=bool(_clean_text(resolved_group)),
+	)
+
+
+@frappe.whitelist()
+@frappe.read_only()
+def get_sales_order_items_by_item_group_v2(
+	item_group=None,
+	item_group_id=None,
+	page=1,
+	page_size=DEFAULT_PAGE_SIZE,
+	company=None,
+	pending_only=1,
+	from_today=0,
+	stock_status="pending",
+	search=None,
+	customer=None,
+	item_code=None,
+	item_name=None,
+	warehouse=None,
+):
+	"""Return Item-Group-scoped Sales Order items with FIFO stock allocation and pending/completed split."""
+	return _fetch_sales_order_items_v2(
+		page=page,
+		page_size=page_size,
+		company=company,
+		pending_only=pending_only,
+		from_today=from_today,
+		stock_status=stock_status,
+		search=search,
+		customer=customer,
+		item_code=item_code,
+		item_name=item_name,
+		item_group=item_group if _clean_text(item_group) else item_group_id,
+		warehouse=warehouse,
+		include_item_group_scope=True,
+	)
+
+
+@frappe.whitelist()
+@frappe.read_only()
 def get_sales_order_items_by_item_group(
 	item_group=None,
 	item_group_id=None,
@@ -82,6 +153,77 @@ def get_sales_order_items_by_item_group(
 		shortage_only=_parse_bool_flag(shortage_only, default=True),
 	)
 	return _fetch_sales_order_items(ctx)
+
+
+@frappe.whitelist()
+@frappe.read_only()
+def get_sales_order_items_v2(
+	page=1,
+	page_size=DEFAULT_PAGE_SIZE,
+	company=None,
+	pending_only=1,
+	from_today=0,
+	stock_status="pending",
+	search=None,
+	customer=None,
+	item_code=None,
+	item_name=None,
+	item_group=None,
+	item_group_id=None,
+	warehouse=None,
+):
+	"""Return paginated Sales Order items with FIFO stock allocation and pending/completed split."""
+	resolved_group = item_group if _clean_text(item_group) else item_group_id
+	return _fetch_sales_order_items_v2(
+		page=page,
+		page_size=page_size,
+		company=company,
+		pending_only=pending_only,
+		from_today=from_today,
+		stock_status=stock_status,
+		search=search,
+		customer=customer,
+		item_code=item_code,
+		item_name=item_name,
+		item_group=resolved_group,
+		warehouse=warehouse,
+		include_item_group_scope=bool(_clean_text(resolved_group)),
+	)
+
+
+@frappe.whitelist()
+@frappe.read_only()
+def get_sales_order_items_by_item_group_v2(
+	item_group=None,
+	item_group_id=None,
+	page=1,
+	page_size=DEFAULT_PAGE_SIZE,
+	company=None,
+	pending_only=1,
+	from_today=0,
+	stock_status="pending",
+	search=None,
+	customer=None,
+	item_code=None,
+	item_name=None,
+	warehouse=None,
+):
+	"""Return Item-Group-scoped Sales Order items with FIFO stock allocation and pending/completed split."""
+	return _fetch_sales_order_items_v2(
+		page=page,
+		page_size=page_size,
+		company=company,
+		pending_only=pending_only,
+		from_today=from_today,
+		stock_status=stock_status,
+		search=search,
+		customer=customer,
+		item_code=item_code,
+		item_name=item_name,
+		item_group=item_group if _clean_text(item_group) else item_group_id,
+		warehouse=warehouse,
+		include_item_group_scope=True,
+	)
 
 
 @frappe.whitelist()
@@ -709,6 +851,280 @@ def _serialize_grouped_row(row, stock_map, warehouse=""):
 		"so_requested_qty": flt(row.so_requested_qty) if has_single_uom else None,
 		"so_delivered_qty": flt(row.so_delivered_qty) if has_single_uom else None,
 		"so_pending_qty": flt(row.so_pending_qty) if has_single_uom else None,
+	}
+
+
+def _serialize_v2_row(row):
+	conversion_factor = flt(row.conversion_factor) or 1.0
+	so_requested_qty = flt(row.so_requested_qty)
+	so_delivered_qty = flt(row.so_delivered_qty)
+	so_pending_qty = max(so_requested_qty - so_delivered_qty, 0.0)
+	pending_qty = flt(row.pending_qty)
+	available_qty = flt(row.available_qty)
+	remaining_stock_qty = max(available_qty - (flt(row.cum_pending_qty) - pending_qty), 0.0)
+	allocated_qty = min(pending_qty, remaining_stock_qty)
+	shortfall_qty = max(pending_qty - allocated_qty, 0.0)
+
+	return {
+		"sales_order": row.sales_order,
+		"sales_order_item": row.sales_order_item,
+		"transaction_date": _format_date(row.transaction_date),
+		"delivery_date": _format_date(row.delivery_date),
+		"status": row.status,
+		"company": row.company,
+		"customer": row.customer,
+		"customer_name": row.customer_name,
+		"item_code": row.item_code,
+		"item_name": row.item_name,
+		"uom": row.uom,
+		"stock_uom": row.stock_uom,
+		"conversion_factor": conversion_factor,
+		"warehouse": row.warehouse,
+		"requested_qty": flt(so_requested_qty * conversion_factor),
+		"delivered_qty": flt(so_delivered_qty * conversion_factor),
+		"pending_qty": pending_qty,
+		"available_qty": available_qty,
+		"projected_qty": flt(row.projected_qty),
+		"allocated_qty": flt(allocated_qty),
+		"remaining_stock_qty": flt(remaining_stock_qty),
+		"shortfall_qty": flt(shortfall_qty),
+		"total_item_pending_qty": flt(row.total_item_pending_qty),
+		"stock_status": "pending" if shortfall_qty > 0 else "completed",
+		"so_requested_qty": so_requested_qty,
+		"so_delivered_qty": so_delivered_qty,
+		"so_pending_qty": so_pending_qty,
+	}
+
+
+def _normalize_stock_status(value):
+	normalized = _clean_text(value).lower() or "pending"
+	aliases = {
+		"pending": "pending",
+		"shortage": "pending",
+		"completed": "completed",
+		"covered": "completed",
+		"all": "all",
+	}
+	if normalized not in aliases:
+		frappe.throw(_("Invalid stock_status. Expected pending, completed, or all."))
+	return aliases[normalized]
+
+
+def _fetch_sales_order_items_v2(
+	page=1,
+	page_size=DEFAULT_PAGE_SIZE,
+	company=None,
+	pending_only=1,
+	from_today=0,
+	stock_status="pending",
+	search=None,
+	customer=None,
+	item_code=None,
+	item_name=None,
+	item_group=None,
+	warehouse=None,
+	include_item_group_scope=False,
+):
+	if not frappe.has_permission("Sales Order", "read"):
+		frappe.throw(_("You do not have permission to read Sales Orders."), frappe.PermissionError)
+
+	page_num = max(cint(page), 1)
+	size = min(max(cint(page_size) or DEFAULT_PAGE_SIZE, 1), MAX_PAGE_SIZE)
+	offset = (page_num - 1) * size
+
+	company = _clean_text(company)
+	search = _clean_text(search)
+	customer = _clean_text(customer)
+	item_code = _clean_text(item_code)
+	item_name = _clean_text(item_name)
+	item_group = _clean_text(item_group)
+	warehouse = _clean_text(warehouse)
+	only_pending = _parse_bool_flag(pending_only, default=True)
+	is_from_today = _parse_bool_flag(from_today, default=False)
+	normalized_status = _normalize_stock_status(stock_status)
+
+	outer_group_join = ""
+	if include_item_group_scope:
+		if not frappe.has_permission("Item Group", "read"):
+			frappe.throw(_("You do not have permission to read Item Groups."), frappe.PermissionError)
+		permitted_ig_query = _build_permitted_item_group_query(item_group=item_group)
+		if permitted_ig_query is None:
+			return {
+				"data": [],
+				"pagination": _build_pagination(page_num, size, 0),
+			}
+		outer_group_join = (
+			f"INNER JOIN ({permitted_ig_query}) permitted_ig "
+			"ON permitted_ig.name = t.resolved_item_group"
+		)
+
+	permitted_so_query = _build_permitted_sales_order_query(company=company)
+	today_date = str(getdate())
+	params = {"today_date": today_date}
+
+	if warehouse:
+		stock_join = (
+			"LEFT JOIN `tabBin` bin_stock "
+			"ON bin_stock.item_code = soi.item_code "
+			"AND bin_stock.warehouse = %(warehouse)s"
+		)
+		params["warehouse"] = warehouse
+	else:
+		stock_join = """
+			LEFT JOIN (
+				SELECT
+					b.item_code,
+					w.company,
+					COALESCE(SUM(b.actual_qty), 0) AS actual_qty,
+					COALESCE(SUM(b.projected_qty), 0) AS projected_qty
+				FROM `tabBin` b
+				LEFT JOIN `tabWarehouse` w ON w.name = b.warehouse
+				GROUP BY b.item_code, w.company
+			) bin_stock
+				ON bin_stock.item_code = soi.item_code
+				AND bin_stock.company = so.company
+		"""
+
+	inner_conditions = ["COALESCE(soi.item_code, '') != ''"]
+	if only_pending:
+		inner_conditions.append("COALESCE(soi.qty, 0) > COALESCE(soi.delivered_qty, 0)")
+	if is_from_today:
+		inner_conditions.append("COALESCE(soi.delivery_date, so.delivery_date) >= %(today_date)s")
+		alloc_order_sql = """
+			COALESCE(soi.delivery_date, so.delivery_date) IS NULL ASC,
+			COALESCE(soi.delivery_date, so.delivery_date) ASC,
+			so.creation ASC,
+			so.name ASC,
+			soi.idx ASC,
+			soi.name ASC
+		"""
+	else:
+		# Priority B: today first, then older (< today), then future (> today).
+		alloc_order_sql = """
+			CASE
+				WHEN COALESCE(soi.delivery_date, so.delivery_date) = %(today_date)s THEN 0
+				WHEN COALESCE(soi.delivery_date, so.delivery_date) < %(today_date)s THEN 1
+				WHEN COALESCE(soi.delivery_date, so.delivery_date) > %(today_date)s THEN 2
+				ELSE 3
+			END ASC,
+			COALESCE(soi.delivery_date, so.delivery_date) ASC,
+			so.creation ASC,
+			so.name ASC,
+			soi.idx ASC,
+			soi.name ASC
+		"""
+
+	factor_expr = "COALESCE(NULLIF(soi.conversion_factor, 0), 1)"
+	pending_expr = f"(GREATEST(COALESCE(soi.qty, 0) - COALESCE(soi.delivered_qty, 0), 0) * {factor_expr})"
+	remaining_before_expr = "GREATEST(t.available_qty - (t.cum_pending_qty - t.pending_qty), 0)"
+
+	outer_conditions = []
+	if is_from_today:
+		outer_conditions.append("t.delivery_date >= %(today_date)s")
+	else:
+		outer_conditions.append("t.delivery_date < %(today_date)s")
+
+	if normalized_status == "pending":
+		outer_conditions.append(f"{remaining_before_expr} < t.pending_qty")
+	elif normalized_status == "completed":
+		outer_conditions.append(f"{remaining_before_expr} >= t.pending_qty")
+
+	if customer:
+		outer_conditions.append("t.customer = %(customer)s")
+		params["customer"] = customer
+	if item_code:
+		outer_conditions.append("t.item_code = %(item_code)s")
+		params["item_code"] = item_code
+	if item_name:
+		outer_conditions.append("t.item_name LIKE %(item_name)s")
+		params["item_name"] = f"%{_escape_like(item_name)}%"
+	if search:
+		outer_conditions.append(
+			"("
+			"t.sales_order LIKE %(search)s "
+			"OR t.customer LIKE %(search)s "
+			"OR COALESCE(t.customer_name, '') LIKE %(search)s "
+			"OR t.item_code LIKE %(search)s "
+			"OR COALESCE(t.item_name, '') LIKE %(search)s"
+			")"
+		)
+		params["search"] = f"%{_escape_like(search)}%"
+
+	outer_where = "WHERE " + " AND ".join(outer_conditions) if outer_conditions else ""
+	allocated_subquery = f"""
+		SELECT
+			so.name AS sales_order,
+			soi.name AS sales_order_item,
+			so.creation AS so_creation,
+			soi.idx AS soi_idx,
+			so.transaction_date,
+			COALESCE(soi.delivery_date, so.delivery_date) AS delivery_date,
+			so.status,
+			so.company,
+			so.customer,
+			COALESCE(NULLIF(so.customer_name, ''), so.customer) AS customer_name,
+			soi.item_code,
+			COALESCE(NULLIF(item.item_name, ''), NULLIF(soi.item_name, ''), soi.item_code) AS item_name,
+			COALESCE(NULLIF(item.item_group, ''), soi.item_group) AS resolved_item_group,
+			soi.uom,
+			COALESCE(NULLIF(soi.stock_uom, ''), soi.uom) AS stock_uom,
+			{factor_expr} AS conversion_factor,
+			COALESCE(NULLIF(soi.warehouse, ''), so.set_warehouse, '') AS warehouse,
+			COALESCE(soi.qty, 0) AS so_requested_qty,
+			COALESCE(soi.delivered_qty, 0) AS so_delivered_qty,
+			{pending_expr} AS pending_qty,
+			COALESCE(bin_stock.actual_qty, 0) AS available_qty,
+			COALESCE(bin_stock.projected_qty, 0) AS projected_qty,
+			SUM({pending_expr}) OVER (
+				PARTITION BY soi.item_code, so.company
+				ORDER BY {alloc_order_sql}
+			) AS cum_pending_qty,
+			SUM({pending_expr}) OVER (
+				PARTITION BY soi.item_code, so.company
+			) AS total_item_pending_qty
+		FROM ({permitted_so_query}) permitted_so
+		INNER JOIN `tabSales Order` so ON so.name = permitted_so.name
+		INNER JOIN `tabSales Order Item` soi
+			ON soi.parent = so.name
+			AND soi.parenttype = 'Sales Order'
+			AND soi.parentfield = 'items'
+		LEFT JOIN `tabItem` item ON item.name = soi.item_code
+		{stock_join}
+		WHERE {" AND ".join(inner_conditions)}
+	"""
+
+	base_from = f"""
+		FROM ({allocated_subquery}) t
+		{outer_group_join}
+		{outer_where}
+	"""
+
+	total_count = cint(frappe.db.sql(f"SELECT COUNT(*) {base_from}", params)[0][0])
+	pagination = _build_pagination(page_num, size, total_count)
+
+	rows = []
+	if total_count > 0 and offset < total_count:
+		raw_rows = frappe.db.sql(
+			f"""
+			SELECT t.*
+			{base_from}
+			ORDER BY
+				t.delivery_date IS NULL ASC,
+				t.delivery_date ASC,
+				t.so_creation ASC,
+				t.sales_order ASC,
+				t.soi_idx ASC,
+				t.sales_order_item ASC
+			LIMIT %(limit)s OFFSET %(offset)s
+			""",
+			{**params, "limit": size, "offset": offset},
+			as_dict=True,
+		)
+		rows = [_serialize_v2_row(row) for row in raw_rows]
+
+	return {
+		"data": rows,
+		"pagination": pagination,
 	}
 
 
