@@ -1,0 +1,12 @@
+"""Field names used by the Sales Order discount feature."""
+
+CUSTOM_DISCOUNT_FIELD = "srv_discount_percentage"
+RATE_BEFORE_DISCOUNT_FIELD = "srv_rate_before_discount"
+LAST_DISCOUNT_FIELD = "srv_last_discount_percentage"
+ORDER_DISCOUNT_SECTION_FIELD = "srv_discount_section"
+ORDER_DISCOUNT_TABLE_FIELD = "srv_discounts"
+ORDER_DISCOUNT_DETAIL_DOCTYPE = "Sales Order Discount Detail"
+ORDER_DISCOUNT_PERCENTAGE_FIELD = "discount_percentage"
+ORDER_DISCOUNT_TOTAL_FIELD = "srv_total_discount_percentage"
+ORDER_DISCOUNT_BREAKDOWN_FIELD = "srv_discount_breakdown"
+LEGACY_ORDER_DISCOUNT_FIELD = "custom_discount__as_per_list"
