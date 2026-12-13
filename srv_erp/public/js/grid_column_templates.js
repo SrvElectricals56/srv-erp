@@ -17,16 +17,33 @@ const standard_setup_user_defined_columns =
 	Grid.prototype.setup_user_defined_columns;
 
 Grid.prototype.setup_user_defined_columns = function () {
-	if (this.frm) {
-		const template = srv_erp.grid_columns.get_template(this.frm.doctype, this.doctype);
-		if (template?.length) {
-			const settings = (frappe.model.user_settings[this.frm.doctype] ||= {});
-			const grid_settings = (settings.GridView ||= {});
-			grid_settings[this.doctype] = template;
-		}
+	if (!this.frm) {
+		return standard_setup_user_defined_columns.apply(this, arguments);
 	}
 
-	return standard_setup_user_defined_columns.apply(this, arguments);
+	const parent_doctype = this.frm.doctype;
+	const grid_settings = frappe.get_user_settings(parent_doctype, "GridView");
+	const template = srv_erp.grid_columns.get_template(parent_doctype, this.doctype);
+	if (grid_settings[this.doctype]?.length || !template?.length) {
+		return standard_setup_user_defined_columns.apply(this, arguments);
+	}
+
+	// Give Frappe's synchronous setup the shared default without saving it as a preference.
+	const user_settings = frappe.model.user_settings;
+	const saved_settings = user_settings[parent_doctype];
+	user_settings[parent_doctype] = {
+		...saved_settings,
+		GridView: { ...grid_settings, [this.doctype]: template },
+	};
+	try {
+		return standard_setup_user_defined_columns.apply(this, arguments);
+	} finally {
+		if (saved_settings === undefined) {
+			delete user_settings[parent_doctype];
+		} else {
+			user_settings[parent_doctype] = saved_settings;
+		}
+	}
 };
 
 const standard_configure_columns =
@@ -39,14 +56,14 @@ GridRow.prototype.configure_dialog_for_columns_selector = function () {
 		return;
 	}
 
-	this.grid_settings_dialog.add_custom_action(__("Publish to All Users"), () => {
+	this.grid_settings_dialog.add_custom_action(__("Publish Shared Default"), () => {
 		this.validate_columns_width();
 		if (!this.selected_columns_for_grid?.length) {
 			frappe.throw(__("Select at least one grid column."));
 		}
 
 		frappe.confirm(
-			__("Use these {0} columns for every user?", [__(this.grid.doctype)]),
+			__("Use these {0} columns as the default for users without a custom layout?", [__(this.grid.doctype)]),
 			() => {
 				frappe.call({
 					method: "srv_erp.grid_column_templates.publish_grid_columns",
@@ -67,7 +84,7 @@ GridRow.prototype.configure_dialog_for_columns_selector = function () {
 						this.grid.reset_grid();
 						this.grid_settings_dialog.hide();
 						frappe.show_alert({
-							message: __("Grid columns published to all users."),
+							message: __("Shared grid default published."),
 							indicator: "green",
 						});
 					},
