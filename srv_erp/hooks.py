@@ -245,6 +245,9 @@ after_migrate = ["srv_erp.install.after_migrate"]
 # Hook on document methods and events
 
 doc_events = {
+	"Role Profile": {
+		"on_update": "srv_erp.selling.sales_order_admin.sync_approved_order_profile_role",
+	},
 	"DocShare": {"validate": "srv_erp.production.permissions.prevent_production_sharing"},
 	"Customer": {
 		"before_validate": [
@@ -403,6 +406,7 @@ scheduler_events["daily"].append("srv_erp.user_occasions.send_user_occasion_remi
 # Frappe v15 does not apply extend_doctype_class, so Item Price uses a small
 # subclass that only relaxes ERPNext's template-item restriction.
 override_doctype_class = {
+	"Role Profile": "srv_erp.selling.role_profile.ApprovedOrderRoleProfile",
 	"Sales Invoice": "srv_erp.selling.sales_invoice_controller.SRVSalesInvoice",
 	"Delivery Note": "srv_erp.selling.delivery_note_controller.SRVDeliveryNote",
 	"Item": "srv_erp.item.variant_attribute_edit.EditableVariantItem",

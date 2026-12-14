@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import frappe
 from frappe.custom.doctype.custom_field.custom_field import create_custom_fields
+from srv_erp.selling.sales_order_admin import EDIT_APPROVED_ORDER_ROLE, ensure_approved_order_edit_role
 from srv_erp.selling.sales_order_autosave import REVIEW_FIELD
 from srv_erp.selling.sales_order_item_approval import (
 	ACTION_APPROVE,
@@ -88,7 +89,7 @@ def build_sales_order_item_approval_workflow(
 			{
 				"state": STATE_APPROVED,
 				"doc_status": "1",
-				"allow_edit": approver_role,
+				"allow_edit": EDIT_APPROVED_ORDER_ROLE,
 				"update_field": APPROVED_FIELD,
 				"update_value": "1",
 				# Fall through to the Sales Order list indicator so a Closed
@@ -374,6 +375,7 @@ def backfill_sales_order_workflow_states():
 
 
 def setup_sales_order_item_approval():
+	ensure_approved_order_edit_role()
 	set_sales_order_item_approval_defaults()
 	create_sales_order_item_approval_custom_fields()
 	sync_sales_order_item_approval_workflow()
