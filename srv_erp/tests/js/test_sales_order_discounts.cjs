@@ -1,10 +1,19 @@
+(async () => {
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const vm = require("node:vm");
 const path = require("node:path");
 const rows = {};
+const discountRows = {};
+const validationMessages = [];
 const context = vm.createContext({
   frappe: {
+	throw(message) {
+	  throw new Error(message);
+	},
+	msgprint(options) {
+	  validationMessages.push(options);
+	},
     ui: { form: { on() {} } },
     model: {
       set_value(dt, name, field, value) {
@@ -16,17 +25,32 @@ const context = vm.createContext({
       },
     },
   },
-  locals: { "Sales Order Item": rows },
+  locals: {
+    "Sales Order Item": rows,
+    "Sales Order Discount Detail": discountRows,
+  },
   flt: (value) => Number(value) || 0,
+	__: (message) => message,
   precision: () => 2,
+	clearTimeout: () => {},
   setTimeout: () => {},
 });
-vm.runInContext(
-  fs.readFileSync(
-    path.resolve(__dirname, "../../public/js/sales_order.js"),
-    "utf8"
-  ),
-  context
+const salesOrderScript = fs.readFileSync(
+  path.resolve(__dirname, "../../public/js/sales_order.js"),
+  "utf8"
+);
+vm.runInContext(salesOrderScript, context);
+assert.match(salesOrderScript, /__\("Discount Amount"\)/);
+assert.match(salesOrderScript, /__\("Net Amount"\)/);
+assert.match(salesOrderScript, /pb-3 mb-3 font-weight-bold/);
+assert.doesNotMatch(salesOrderScript, /__\("Less: Discount"\)/);
+assert.doesNotMatch(salesOrderScript, /__\("Amount After Discount"\)/);
+assert.doesNotMatch(salesOrderScript, /__\("Rounded Total Before Discount"\)/);
+assert.match(salesOrderScript, /"input\.srvOrderDiscount"/);
+assert.doesNotMatch(salesOrderScript, /__srv_discount_commit_timer/);
+assert.doesNotMatch(
+  salesOrderScript,
+  /addEventListener\("keydown", grid\.__srv_discount_keydown_handler, true\)/
 );
 rows.new = { rate: 0, price_list_rate: 100, srv_discount_percentage: 10 };
 context.apply_rate_discount({}, "Sales Order Item", "new");
@@ -42,20 +66,90 @@ assert.equal(rows.new.rate, 90);
 rows.new.__applying_srv_rate_discount = false;
 context.apply_rate_discount({}, "Sales Order Item", "new");
 assert.equal(rows.new.rate, 90, "Recalculation must not compound discounts");
-rows.other = { srv_discount_percentage: 0 };
-context.set_item_discount_default({ doc: {} }, "Sales Order Item", "other");
-assert.equal(rows.other.srv_discount_percentage, 0);
-context.set_item_discount_default(
-  { doc: { custom_discount__as_per_list: 12 } },
-  "Sales Order Item",
-  "other"
+rows.table = { rate: 200, srv_discount_percentage: 0 };
+const tableForm = {
+  doc: {
+    custom_discount__as_per_list: 0,
+    srv_total_discount_percentage: 0,
+    srv_discounts: [
+      { discount_percentage: 10 },
+      { discount_percentage: 5 },
+    ],
+    items: [{ doctype: "Sales Order Item", name: "table" }],
+  },
+  refresh_field() {},
+};
+assert.equal(context.get_order_discount_percentage(tableForm), 15);
+context.sync_order_discount_table(tableForm);
+assert.equal(tableForm.doc.custom_discount__as_per_list, 15);
+assert.equal(tableForm.doc.srv_total_discount_percentage, 15);
+context.apply_rate_discount({}, "Sales Order Item", "table");
+assert.equal(rows.table.rate, 200, "Order discount must not change the item rate");
+const amountSummary = context.get_order_discount_amounts(
+  { doc: { grand_total: 1000, rounded_total: 1000, items: [] } },
+  32
 );
-assert.equal(rows.other.srv_discount_percentage, 12);
+assert.equal(amountSummary.amount_before_discount, 1000);
+assert.equal(amountSummary.discount_amount, 320);
+assert.equal(amountSummary.amount_after_discount, 680);
+const noDiscountSummary = context.get_order_discount_amounts(
+  { doc: { grand_total: 1000 } },
+  0
+);
+assert.equal(noDiscountSummary.discount_amount, 0);
+assert.equal(noDiscountSummary.amount_after_discount, 1000);
+const fullDiscountSummary = context.get_order_discount_amounts(
+  { doc: { grand_total: 1000 } },
+  100
+);
+assert.equal(fullDiscountSummary.discount_amount, 1000);
+assert.equal(fullDiscountSummary.amount_after_discount, 0);
+assert.equal(context.validate_order_discount_percentage(0), true);
+assert.equal(context.validate_order_discount_percentage(100), true);
+assert.equal(context.validate_order_discount_percentage(100.01), false);
+assert.equal(context.validate_order_discount_percentage(-0.01), false);
+assert.equal(context.parse_order_discount_percentage("15"), 15);
+assert.equal(context.parse_order_discount_percentage("15.00%"), 15);
+assert.equal(context.parse_order_discount_percentage(""), 0);
+assert.equal(context.parse_order_discount_percentage("not-a-number"), null);
+discountRows.invalid = {
+  name: "invalid",
+  discount_percentage: 101,
+};
+const invalidForm = {
+  doc: {
+    custom_discount__as_per_list: 20,
+    srv_total_discount_percentage: 20,
+    srv_discounts: [discountRows.invalid],
+  },
+  fields_dict: {},
+  dirty() {},
+  refresh_field() {},
+};
+context.sync_order_discount_table(
+  invalidForm,
+  "Sales Order Discount Detail",
+  "invalid"
+);
 assert.equal(
-  rows.new.srv_discount_percentage,
-  10,
-  "Another order keeps its own discount"
+  discountRows.invalid.discount_percentage,
+  101,
+  "Invalid input must remain visible for correction instead of resetting to zero"
 );
+assert.equal(validationMessages.length, 1);
+discountRows.invalid.discount_percentage = 150;
+context.sync_order_discount_table(
+  invalidForm,
+  "Sales Order Discount Detail",
+  "invalid"
+);
+assert.equal(discountRows.invalid.discount_percentage, 150);
+assert.equal(validationMessages.length, 1, "Rapid duplicate errors must be suppressed");
+const disabledRoundingSummary = context.get_order_discount_amounts(
+  { doc: { disable_rounded_total: 1, rounded_total: 0, grand_total: 1000, items: [] } },
+  32
+);
+assert.equal(disabledRoundingSummary.amount_after_discount, 680);
 rows.loading = {
   rate: 0,
   price_list_rate: 100,
@@ -70,3 +164,7 @@ assert.equal(
   "A temporary zero must not overwrite a known base"
 );
 console.log("Sales Order discount regression checks passed");
+})().catch((error) => {
+  console.error(error);
+  process.exitCode = 1;
+});
