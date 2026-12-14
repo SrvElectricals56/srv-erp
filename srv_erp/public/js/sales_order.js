@@ -479,6 +479,280 @@ function setup_sales_order_brand_filter(frm) {
 	}
 }
 
+function add_create_brand_item_button(frm) {
+	const field = frm.fields_dict.brand_filter;
+	if (!field?.$wrapper || field.$wrapper.find(".srv-create-brand-item").length) return;
+
+	const button = $(`<button type="button" class="btn btn-default btn-xs srv-create-brand-item" aria-keyshortcuts="Alt+3"></button>`);
+	button.text(__("Create Brand Item"));
+	button.append($('<span class="srv-erp-grid-shortcut-hint" aria-hidden="true">').text("Alt+3"));
+	button.on("click", () => open_create_brand_item_dialog(frm));
+
+	const input_area = field.$wrapper.find(".control-input").first();
+	if (input_area.length) {
+		const action_row = $('<div class="srv-create-brand-item-row"></div>').css({
+			display: "flex",
+			alignItems: "center",
+			gap: "8px",
+			width: "100%",
+		});
+		input_area.before(action_row);
+		input_area.appendTo(action_row).css({ flex: "1 1 auto", minWidth: 0 });
+		button.css({ flex: "0 0 auto", whiteSpace: "nowrap" });
+		action_row.append(button);
+	} else {
+		field.$wrapper.append(button);
+	}
+}
+
+function open_create_brand_item_dialog(frm) {
+	if (frm.__srv_create_brand_item_dialog?.$wrapper?.is(":visible")) return;
+	const dialog = new frappe.ui.Dialog({
+		title: __("Create Brand Item"),
+		fields: [
+			{
+				fieldname: "template_item",
+				fieldtype: "Link",
+				label: __("Item Code / Name"),
+				options: "Item",
+				reqd: 1,
+				get_query: () => ({
+					filters: { has_variants: 1, variant_based_on: "Item Attribute", disabled: 0 },
+				}),
+				onchange: () => load_create_brand_item_attributes(dialog),
+			},
+			{
+				fieldname: "brand",
+				fieldtype: "Link",
+				label: __("Brand"),
+				options: "Brand",
+				default: frm.doc.brand_filter || "",
+				reqd: 1,
+				onchange: () => load_create_brand_item_attributes(dialog),
+			},
+			{ fieldtype: "HTML", fieldname: "variant_attributes" },
+		],
+		primary_action_label: __("Create"),
+		primary_action: (values) => submit_create_brand_item(frm, dialog, values),
+	});
+	frm.__srv_create_brand_item_dialog = dialog;
+	dialog.show();
+	load_create_brand_item_attributes(dialog);
+	dialog.fields_dict.template_item?.$input?.trigger("focus");
+}
+
+function load_create_brand_item_attributes(dialog) {
+	const request_id = (dialog.__srv_attribute_request_id || 0) + 1;
+	dialog.__srv_attribute_request_id = request_id;
+
+	const template_item = dialog.get_value("template_item");
+	const brand = dialog.get_value("brand");
+	const area = dialog.fields_dict.variant_attributes?.$wrapper;
+	if (!area) return;
+
+	area.empty();
+	dialog.__srv_attribute_map = {};
+	dialog.__srv_attribute_fields = {};
+	dialog.__srv_attribute_form = null;
+	dialog.__srv_variant_options = null;
+
+	const show_status = (message) => {
+		$('<div class="text-muted small srv-create-brand-item-status"></div>')
+			.text(message)
+			.appendTo(area);
+	};
+
+	if (!template_item) {
+		show_status(__("Select an Item Code / Name to load all variant fields from its template."));
+		return;
+	}
+
+	show_status(__("Loading all variant fields for the selected template..."));
+	frappe.call({
+		method: "srv_erp.masters.dynamic_item.api.get_dynamic_variant_options",
+		args: {
+			template_item,
+			selected_brand: brand,
+			source_doctype: "Sales Order",
+			source_field: "items",
+		},
+		callback: (response) => {
+			if (
+				request_id !== dialog.__srv_attribute_request_id ||
+				!dialog.$wrapper.is(":visible") ||
+				dialog.get_value("template_item") !== template_item ||
+				dialog.get_value("brand") !== brand
+			) {
+				return;
+			}
+
+			const options = response.message;
+			if (!options) {
+				area.empty();
+				show_status(__("Variant fields could not be loaded. Check the selected template and Brand, then try again."));
+				return;
+			}
+
+			const fields = [];
+			(options.template_attributes || options.attributes || []).forEach((attribute, index) => {
+				if (!attribute.attribute || attribute.attribute.toLowerCase() === "brand") return;
+
+				const fieldname = `brand_item_attribute_${index}`;
+				dialog.__srv_attribute_map[fieldname] = attribute.attribute;
+				const numeric = Boolean(attribute.numeric_values);
+				const has_complete_range =
+					attribute.from_range !== null &&
+					attribute.from_range !== undefined &&
+					attribute.to_range !== null &&
+					attribute.to_range !== undefined &&
+					attribute.increment !== null &&
+					attribute.increment !== undefined;
+				const all_values_are_integers =
+					has_complete_range &&
+					flt(attribute.from_range) === cint(attribute.from_range) &&
+					flt(attribute.to_range) === cint(attribute.to_range) &&
+					flt(attribute.increment) === cint(attribute.increment);
+				const fieldtype = numeric ? (all_values_are_integers ? "Int" : "Float") : "Data";
+				const description = numeric && has_complete_range
+					? __("Min Value: {0}, Max Value: {1}, in Increments of: {2}", [
+						frappe.format(attribute.from_range, { fieldtype }, { inline: 1 }),
+						frappe.format(attribute.to_range, { fieldtype }, { inline: 1 }),
+						frappe.format(attribute.increment, { fieldtype }, { inline: 1 }),
+					])
+					: "";
+
+				dialog.__srv_attribute_fields[fieldname] = {
+					values: attribute.values || [],
+				};
+				fields.push({
+					fieldname,
+					fieldtype,
+					label: __(attribute.attribute),
+					default:
+						attribute.default ??
+						(!numeric && attribute.values?.length === 1 ? attribute.values[0] : ""),
+					reqd: attribute.required ? 1 : 0,
+					description,
+				});
+			});
+
+			area.empty();
+			if (fields.length) {
+				$('<div class="srv-create-brand-item-attributes"></div>').appendTo(area);
+				dialog.__srv_attribute_form = new frappe.ui.FieldGroup({
+					fields,
+					body: area.find(".srv-create-brand-item-attributes"),
+				});
+				dialog.__srv_attribute_form.make();
+				setup_create_brand_item_attribute_autocomplete(dialog);
+			} else {
+				show_status(__("This template has no active variant attributes."));
+			}
+			dialog.__srv_variant_options = { ...options, template_item, selected_brand: brand };
+		},
+		error: () => {
+			if (request_id !== dialog.__srv_attribute_request_id || !dialog.$wrapper.is(":visible")) return;
+			area.empty();
+			show_status(__("Could not load variant fields. Check your connection and try changing the template or Brand again."));
+		},
+	});
+}
+
+function setup_create_brand_item_attribute_autocomplete(dialog) {
+	Object.entries(dialog.__srv_attribute_fields || {}).forEach(([fieldname, config]) => {
+		const field = dialog.__srv_attribute_form?.fields_dict?.[fieldname];
+		if (!field || field.df.fieldtype !== "Data" || !field.$input?.length) return;
+
+		const input = field.$input.get(0);
+		$(field.input_area).addClass("ui-front");
+		input.awesomplete = new Awesomplete(input, {
+			minChars: 0,
+			maxItems: 99,
+			autoFirst: true,
+			list: [],
+		});
+		input.field = field;
+		field.$input
+			.on("input.srv_create_brand_item", (event) => {
+				const term = event.target.value.toLocaleLowerCase();
+				input.awesomplete.list = config.values.filter((value) =>
+					String(value).toLocaleLowerCase().includes(term)
+				);
+			})
+			.on("focus.srv_create_brand_item", () => {
+				field.$input.trigger("input");
+			});
+	});
+}
+
+function submit_create_brand_item(frm, dialog, values) {
+	const options = dialog.__srv_variant_options;
+	if (
+		!options ||
+		values.template_item !== options.template_item ||
+		values.brand !== options.selected_brand ||
+		values.brand !== dialog.get_value("brand")
+	) {
+		frappe.msgprint(__("Wait for the selected Brand attributes to load, then create the Item."));
+		return;
+	}
+	const attributes = { Brand: values.brand };
+	const attribute_values = dialog.__srv_attribute_form?.get_values() || {};
+	Object.entries(dialog.__srv_attribute_map || {}).forEach(([fieldname, attribute]) => {
+		if (
+			attribute_values[fieldname] !== undefined &&
+			attribute_values[fieldname] !== null &&
+			attribute_values[fieldname] !== ""
+		) {
+			attributes[attribute] = attribute_values[fieldname];
+		}
+	});
+	frappe.call({
+		method: "srv_erp.masters.dynamic_item.api.resolve_or_request_item_variant",
+		args: {
+			payload: {
+				template_item: values.template_item,
+				attributes,
+				uoms: [],
+				source: {
+					doctype: "Sales Order",
+					fieldname: "items",
+					document: frm.is_new() ? null : frm.doc.name,
+				},
+			},
+		},
+		freeze: true,
+		freeze_message: __("Creating Brand Item..."),
+		callback: (response) => {
+			if (!response.message) return;
+			dialog.hide();
+			srv_erp.dynamic_item.handle_result(response.message, frm, { fieldname: "items" });
+		},
+	});
+}
+
+function register_create_brand_item_shortcut(frm) {
+	if (frm.__srv_create_brand_item_shortcut_registered) return;
+	frm.__srv_create_brand_item_shortcut_registered = true;
+	$(document).on("keydown.srv_create_brand_item", (event) => {
+		if (
+			window.cur_frm !== frm ||
+			event.defaultPrevented ||
+			!event.altKey ||
+			event.ctrlKey ||
+			event.metaKey ||
+			event.shiftKey ||
+			event.code !== "Digit3"
+		) {
+			return;
+		}
+		if (window.cur_dialog) return;
+		event.preventDefault();
+		event.stopImmediatePropagation();
+		open_create_brand_item_dialog(frm);
+	});
+}
+
 async function validate_item_varient_brand(frm, cdt, cdn) {
 	const row = locals[cdt][cdn];
 
@@ -888,6 +1162,8 @@ frappe.ui.form.on("Sales Order", {
 		frappe.after_ajax(() => setup_sales_order_brand_filter(frm));
 	},
 	refresh(frm) {
+		add_create_brand_item_button(frm);
+		register_create_brand_item_shortcut(frm);
 		setup_sales_order_productivity_actions(frm);
 		refresh_closed_sales_order_indicator(frm);
 		refresh_sales_order_item_approval_indicator(frm);

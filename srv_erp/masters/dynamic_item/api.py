@@ -69,10 +69,12 @@ def build_variant_options(template, profile, selected_brand=None) -> dict:
 			option["values"] = configured_values
 		attributes.append(option)
 	default_ignored = apply_item_group_defaults(template, selected_brand, attributes, template_rows)
+	template_attributes = all_template_attribute_options(template, attributes)
 	return {
 		"template_item": template.name,
 		"stock_uom": template.stock_uom,
 		"attributes": attributes,
+		"template_attributes": template_attributes,
 		"allow_dynamic_attributes": False,
 		"uoms": frappe.get_all("UOM", pluck="name", order_by="name"),
 		"configuration_source": resolved["source"],
@@ -102,6 +104,30 @@ def _attribute_option(attribute: str, row=None) -> dict:
 		"to_range": row.to_range if row else None,
 		"increment": row.increment if row else None,
 	}
+
+
+def all_template_attribute_options(template, configured_attributes: list[dict]) -> list[dict]:
+	"""Return every active Item Variant Attribute row, retaining Brand-specific rules/defaults."""
+	configured = {option["attribute"]: option for option in configured_attributes}
+	options = []
+	seen = set()
+
+	for row in template.get("attributes") or []:
+		attribute = row.attribute
+		if row.disabled or not attribute:
+			continue
+		options.append(configured.get(attribute) or _attribute_option(attribute, row))
+		seen.add(attribute)
+
+	# Dynamic rules can contain attributes awaiting schema synchronization. Keep them visible
+	# after the template's existing rows so the approval flow can add them to the template.
+	for option in configured_attributes:
+		attribute = option.get("attribute")
+		if attribute and attribute not in seen:
+			options.append(option)
+			seen.add(attribute)
+
+	return options
 
 
 def apply_item_group_defaults(
