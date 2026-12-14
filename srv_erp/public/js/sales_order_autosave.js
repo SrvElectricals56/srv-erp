@@ -194,6 +194,7 @@
 				frm.states?.refresh?.();
 				if (send_for_review) await frm.script_manager.trigger("srv_order_review_ready");
 			}
+			return !frm.is_dirty();
 		} catch (error) {
 			let server_message;
 			try {
@@ -236,15 +237,33 @@
 		if (frm.__srv_sending_for_review || frm.doc.docstatus !== 0) return;
 		frm.__srv_sending_for_review = true;
 		clearTimeout(frm.__srv_autosave_timer);
+		frappe.dom.freeze(__("Loading…"));
 		try {
 			// Finish any in-flight autosave before validating and saving the latest edits.
 			await frm.__srv_autosave_promise;
 			await frappe.after_ajax();
 			if (!frappe.ui.form.check_mandatory(frm)) return;
 			frappe.validated = true;
-			await save(frm, true);
+			const saved = await save(frm, true);
+			if (saved && frm.doc.brand_filter === "SRV" && frm.doc.docstatus === 0 &&
+				frm.doc.workflow_state === "Pending") {
+				// SRV has a Submit transition. Saving a review flag alone leaves
+				// the order in draft and makes the Submit button misleading.
+				frm.selected_workflow_action = "Submit";
+				await frm.script_manager.trigger("before_workflow_action");
+				const submitted = await frappe.xcall("frappe.model.workflow.apply_workflow", {
+					doc: frm.doc, action: "Submit",
+				});
+				frappe.model.sync(submitted);
+				frm.doc = frappe.get_doc("Sales Order", frm.doc.name);
+				await frm.refresh();
+				await frm.script_manager.trigger("after_workflow_action");
+				await frappe.after_ajax();
+			}
 		} finally {
+			frm.selected_workflow_action = null;
 			frm.__srv_sending_for_review = false;
+			frappe.dom.unfreeze();
 		}
 	}
 

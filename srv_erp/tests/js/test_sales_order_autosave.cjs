@@ -236,7 +236,7 @@ const tick = () => new Promise(setImmediate);
  console.log("PASS: background autosave, typed grid values without blur, concurrent edits and mandatory fields");
 })().catch((error) => { console.error(error); process.exitCode = 1; });
 
-// Submit only validates/saves a Pending draft; approval stays in Actions.
+// Submit saves first; SRV submits through workflow, other brands await approval.
 async function checkReviewToolbar() {
  let label, primaryLabel, primaryClick, hidden = false, request, originalCalls = 0;
  let handlers, finishAutosave, toolbarDirty, reviewNotices = 0;
@@ -252,8 +252,10 @@ async function checkReviewToolbar() {
    hide_actions_menu() { hidden = true; },
   },
  };
- let mandatory = true, failSave = false;
+ let mandatory = true, failSave = false, failWorkflow = false, loading = 0;
+ const workflowCalls = [];
  const api = {
+  dom: { freeze() { loading++; }, unfreeze() { loading--; } },
   validated: true, after_ajax: async () => {},
   ui: { form: { on(doctype, value) { if (doctype === "Sales Order") handlers = value; }, check_mandatory: () => mandatory } },
   call: async (options) => {
@@ -264,8 +266,13 @@ async function checkReviewToolbar() {
    saved.custom_order_sent_for_review = 1;
    return { message: { docs: [saved] } };
   },
+  xcall: async (method, args) => {
+   workflowCalls.push({ method, args });
+   if (failWorkflow) throw new Error('Workflow failed');
+   return { ...form.doc, docstatus: 1, workflow_state: 'Approved' };
+  },
   show_alert() {}, get_doc: () => form.doc,
-  model: { get_all_docs: (doc) => [doc], sync: (result) => { form.doc = result.docs[0]; } },
+  model: { get_all_docs: (doc) => [doc], sync: (result) => { form.doc = result.docs ? result.docs[0] : result; } },
   meta: { get_docfield_copy: () => ({}) },
  };
  vm.runInNewContext(fs.readFileSync(`${__dirname}/../../public/js/sales_order_autosave.js`, "utf8"), {
@@ -286,7 +293,8 @@ async function checkReviewToolbar() {
  form.doc.customer = "Latest Customer";
  finishAutosave(); await pending;
  assert.equal(request.args.send_for_review, 1);
- assert.equal(request.freeze, false, "Submit must also leave the screen interactive");
+ assert.equal(request.freeze, false, "The handoff owns the loader across save and workflow");
+ assert.equal(loading, 0);
  assert.equal(JSON.parse(request.args.doc).customer, "Latest Customer");
  assert.equal(form.doc.docstatus, 0, "Submit never approves or ERP-submits the order");
  assert.equal(form.doc.workflow_state, "Pending");
@@ -315,10 +323,33 @@ async function checkReviewToolbar() {
  await primaryClick();
  assert.equal(form.doc.custom_order_sent_for_review, undefined, "Failed save must not expose approval Actions");
  assert.equal(reviewNotices, 1, "Failed Submit must not show a successful review handoff");
+ assert.equal(workflowCalls.length, 0, 'Other brands must retain Administrator approval');
+
+ // SRV Submit must execute the actual workflow after persisting the latest edits.
+ form.doc.brand_filter = 'SRV';
+ form.doc.custom_order_sent_for_review = 0;
+ form.states.setup_btn(true);
+ await primaryClick();
+ assert.equal(workflowCalls.length, 0, 'Failed draft validation must never submit');
+ assert.equal(loading, 0);
+ failSave = false;
+ failWorkflow = true;
+ await assert.rejects(primaryClick(), /Workflow failed/);
+ assert.equal(form.doc.docstatus, 0, 'Failed workflow keeps the draft');
+ assert.equal(form.__srv_sending_for_review, false);
+ assert.equal(form.selected_workflow_action, null);
+ assert.equal(loading, 0, 'Workflow errors must release the loader');
+ failWorkflow = false;
+ await primaryClick();
+ assert.equal(workflowCalls.at(-1).method, 'frappe.model.workflow.apply_workflow');
+ assert.equal(workflowCalls.at(-1).args.action, 'Submit');
+ assert.equal(form.doc.docstatus, 1, 'SRV Submit must submit the Sales Order');
+ assert.equal(form.doc.workflow_state, 'Approved');
+ assert.equal(loading, 0);
  form.doc.docstatus = 1;
  form.states.setup_btn(true);
  assert.equal(hidden, false, "Approved orders retain native workflow actions");
- console.log("PASS: Submit saves Pending without approval, waits for autosave, persists review state and preserves Actions");
+ console.log("PASS: SRV Submit applies workflow, other brands retain review, validation failures and loaders handled");
 }
 checkReviewToolbar().catch((error) => { console.error(error); process.exitCode = 1; });
 

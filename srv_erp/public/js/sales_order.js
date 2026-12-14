@@ -422,6 +422,138 @@ function schedule_current_stock_refresh(frm) {
 	frm.__srv_current_stock_timer = setTimeout(() => refresh_current_stock(frm), 250);
 }
 
+const sales_order_inline_item_fields = [
+	"item_code", "qty", "rate", "uom", "conversion_factor", "delivery_date",
+];
+
+async function with_sales_order_loading(action) {
+	frappe.dom.freeze(__("Loading…"));
+	try {
+		return await action();
+	} finally {
+		frappe.dom.unfreeze();
+	}
+}
+
+function setup_sales_order_loading(frm) {
+	if (frm.__srv_loading_installed) return;
+	frm.__srv_loading_installed = true;
+	// Native Save owns its request overlay. Its promise can remain pending
+	// when validation stops the save, so do not freeze around that promise.
+	for (const method of ["reload_doc"]) {
+		const original = frm[method];
+		frm[method] = function (...args) {
+			return with_sales_order_loading(async () => {
+				const result = await original.apply(this, args);
+				// Keep the indicator through follow-up requests and browser rendering.
+				await new Promise((resolve) => frappe.after_ajax(resolve));
+				await new Promise((resolve) => setTimeout(resolve, 0));
+				return result;
+			});
+		};
+	}
+}
+
+function finish_sales_order_inline_edit(frm) {
+	const state = frm.__srv_inline_edit;
+	if (!state) return;
+	frm.save = state.save;
+	for (const [fieldname, properties] of Object.entries(state.parent_fields)) {
+		for (const [property, value] of Object.entries(properties)) {
+			frm.set_df_property(fieldname, property, value);
+		}
+	}
+	const grid = frm.fields_dict.items.grid;
+	for (const [fieldname, properties] of Object.entries(state.item_fields)) {
+		for (const [property, value] of Object.entries(properties)) {
+			grid.update_docfield_property(fieldname, property, value);
+		}
+	}
+	delete frm.__srv_inline_edit;
+}
+
+async function save_sales_order_inline_edit(frm) {
+	const state = frm.__srv_inline_edit;
+	if (!state || state.saving) return;
+	state.saving = true;
+	frappe.dom.freeze(__("Loading…"));
+	try {
+		// Wait for item details, UOM and price requests triggered by inline edits.
+		await new Promise((resolve) => frappe.after_ajax(resolve));
+		await frappe.call({
+			method: "srv_erp.selling.sales_order_admin.update_order_items",
+			args: {
+				name: frm.doc.name, brand: frm.doc.brand_filter, modified: state.modified,
+				items: (frm.doc.items || []).map((row) => ({
+					docname: state.row_names.has(row.name) ? row.name : null,
+					...Object.fromEntries(sales_order_inline_item_fields.map((key) => [key, row[key]])),
+				})),
+			},
+		});
+		finish_sales_order_inline_edit(frm);
+		await frm.reload_doc();
+	} finally {
+		state.saving = false;
+		frappe.dom.unfreeze();
+	}
+}
+
+function can_edit_approved_sales_order(frm) {
+	return frm.doc.docstatus === 1 && (frappe.session.user === "Administrator" ||
+		(frappe.user_roles || []).includes("edit approved order"));
+}
+
+function start_sales_order_inline_edit(frm) {
+	if (!can_edit_approved_sales_order(frm)) return;
+	if (frm.__srv_inline_edit) return;
+	const grid = frm.fields_dict.items.grid;
+	const properties = (df) => ({ read_only: df.read_only, allow_on_submit: df.allow_on_submit });
+	const state = frm.__srv_inline_edit = {
+		save: frm.save, name: frm.doc.name, modified: frm.doc.modified,
+		row_names: new Set((frm.doc.items || []).map((row) => row.name)),
+		parent_fields: {}, item_fields: {},
+	};
+	for (const fieldname of ["brand_filter", "items"]) {
+		state.parent_fields[fieldname] = properties(frm.fields_dict[fieldname].df);
+		frm.set_df_property(fieldname, "allow_on_submit", 1);
+		frm.set_df_property(fieldname, "read_only", 0);
+	}
+	for (const fieldname of sales_order_inline_item_fields) {
+		const df = grid.docfields.find((field) => field.fieldname === fieldname);
+		state.item_fields[fieldname] = properties(df);
+		grid.update_docfield_property(fieldname, "allow_on_submit", 1);
+		grid.update_docfield_property(fieldname, "read_only", 0);
+	}
+	// Route the toolbar and keyboard Save actions through the guarded service.
+	frm.save = () => save_sales_order_inline_edit(frm);
+	frm.__srv_hide_fully_delivered_items = false;
+	frm.refresh_field("brand_filter");
+	refresh_sales_order_items_grid(frm);
+	setup_sales_order_inline_edit(frm);
+	frappe.utils.scroll_to(frm.fields_dict.brand_filter.$wrapper, true);
+}
+
+function setup_sales_order_inline_edit(frm) {
+	if (frm.__srv_inline_edit && frm.__srv_inline_edit.name !== frm.doc.name) {
+		finish_sales_order_inline_edit(frm);
+	}
+	if (!can_edit_approved_sales_order(frm)) return;
+	frm.remove_custom_button(__("Update Items"));
+	frm.remove_custom_button(__("Edit Order"));
+	frm.remove_custom_button(__("Save Changes"));
+	frm.remove_custom_button(__("Cancel"));
+	if (frm.__srv_inline_edit) {
+		frm.add_custom_button(__("Cancel"), async () => {
+			if (frm.__srv_inline_edit.saving) return;
+			finish_sales_order_inline_edit(frm);
+			await frm.reload_doc();
+		});
+		frm.page.set_primary_action(__("Save Changes"), () => save_sales_order_inline_edit(frm));
+	} else {
+		frm.add_custom_button(__("Edit Order"), () => start_sales_order_inline_edit(frm));
+	}
+}
+
 function setup_sales_order_brand_filter(frm) {
 	// Submitted orders use a separate grid in ERPNext's Update Items dialog.
 	$(document)
@@ -876,6 +1008,7 @@ async function apply_brand_schedule_delivery_date(frm) {
 
 frappe.ui.form.on("Sales Order", {
 	setup(frm) {
+		setup_sales_order_loading(frm);
 		setup_sales_order_brand_filter(frm);
 	},
 	onload(frm) {
@@ -888,6 +1021,7 @@ frappe.ui.form.on("Sales Order", {
 		frappe.after_ajax(() => setup_sales_order_brand_filter(frm));
 	},
 	refresh(frm) {
+		setup_sales_order_inline_edit(frm);
 		setup_sales_order_productivity_actions(frm);
 		refresh_closed_sales_order_indicator(frm);
 		refresh_sales_order_item_approval_indicator(frm);
