@@ -328,12 +328,11 @@ class TestSalesOrderItemApprovalWorkflowDefinition(TestCase):
 		workflow = build_sales_order_item_approval_workflow("Special Approver")
 
 		states = {s["state"]: s for s in workflow["states"]}
-		# The requester owns pending and rejected orders; the approver owns the
-		# approved and cancelled states.
+		# Approved edits use the dedicated role; approval actions keep their role.
 		self.assertEqual(states[STATE_PENDING]["allow_edit"], REQUESTER_ROLE)
 		self.assertEqual(states[STATE_REJECTED]["allow_edit"], REQUESTER_ROLE)
-		for state in (STATE_APPROVED, STATE_CANCELLED):
-			self.assertEqual(states[state]["allow_edit"], "Special Approver")
+		self.assertEqual(states[STATE_APPROVED]["allow_edit"], "edit approved order")
+		self.assertEqual(states[STATE_CANCELLED]["allow_edit"], "Special Approver")
 
 		for action in (ACTION_APPROVE, ACTION_REJECT, ACTION_CANCEL):
 			transition = next(t for t in workflow["transitions"] if t["action"] == action)
