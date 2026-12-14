@@ -33,6 +33,22 @@ frappe.ui.form.on("Item", {
 	variant_of: srv_erp.item.toggle_variant_item_group,
 });
 
+// Keep one clearly selected default UOM for each Item.
+frappe.ui.form.on("UOM Conversion Detail", {
+	is_default_uom(frm, cdt, cdn) {
+		const row = frappe.get_doc(cdt, cdn);
+		if (!row.is_default_uom) return;
+
+		const another_default_exists = (frm.doc.uoms || []).some(
+			(other_row) => other_row.name !== row.name && other_row.is_default_uom
+		);
+		if (another_default_exists) {
+			frappe.model.set_value(cdt, cdn, "is_default_uom", 0);
+			frappe.msgprint(__("Please select only one Default UOM."));
+		}
+	},
+});
+
 frappe.ui.form.on("Item", {
 	setup(frm) {
 		frm.set_query("custom_production_supervisor", () => ({

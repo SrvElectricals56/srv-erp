@@ -104,10 +104,11 @@ frappe.query_reports["Stock Balance"] = {
 			default: "Currency",
 		},
 		{
-			fieldname: "include_uom",
-			label: __("Include UOM"),
-			fieldtype: "Link",
-			options: "UOM",
+			fieldname: "display_uom",
+			label: __("Display UOM"),
+			fieldtype: "Select",
+			width: "80",
+			options: "",
 		},
 		{
 			fieldname: "show_variant_attributes",
@@ -158,6 +159,18 @@ frappe.query_reports["Stock Balance"] = {
 	},
 
 	onload: function (report) {
+		// Populate a real dropdown from the company's UOM master.
+		frappe.db
+			.get_list("UOM", {
+				fields: ["name"],
+				order_by: "name asc",
+				limit_page_length: 0,
+			})
+			.then((uoms) => {
+				const options = ["", ...(uoms || []).map((uom) => uom.name)].join("\n");
+				report.get_filter("display_uom").set_options(options);
+			});
+
 		report.page.add_inner_button(__("View Stock Ledger"), function () {
 			var filters = report.get_values();
 			frappe.set_route("query-report", "Stock Ledger", filters);
