@@ -141,7 +141,7 @@ class TestSalesOrderDiscount(TestCase):
 		self.assertEqual(row.rate, 90)
 		self.assertEqual(row.srv_rate_before_discount, 100)
 
-	def test_discount_table_total_is_applied_to_items_and_totals(self):
+	def test_discount_table_total_syncs_summary_without_changing_item_rate(self):
 		item = SalesOrderDiscountRow(idx=1, rate=200)
 		doc = SalesOrderDiscountDoc(
 			{
@@ -160,9 +160,9 @@ class TestSalesOrderDiscount(TestCase):
 
 		self.assertEqual(doc[LEGACY_ORDER_DISCOUNT_FIELD], 15)
 		self.assertEqual(doc[ORDER_DISCOUNT_TOTAL_FIELD], 15)
-		self.assertEqual(item.srv_discount_percentage, 15)
-		self.assertEqual(item.rate, 170)
-		self.assertTrue(doc.taxes_recalculated)
+		self.assertIsNone(item.srv_discount_percentage)
+		self.assertEqual(item.rate, 200)
+		self.assertFalse(doc.taxes_recalculated)
 
 	def test_discount_table_total_cannot_exceed_one_hundred(self):
 		doc = SalesOrderDiscountDoc(
