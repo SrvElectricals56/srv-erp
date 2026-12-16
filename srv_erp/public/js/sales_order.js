@@ -3,8 +3,10 @@
 const sales_order_brand_field = "brand_filter";
 const sales_order_attribute_fields = ["branding_type", "color", "marketed_by"];
 const sales_order_rate_discount_field = "srv_discount_percentage";
+const sales_order_sale_discount_field = "srv_sale_discount_percentage";
 const sales_order_base_rate_field = "srv_rate_before_discount";
 const sales_order_last_discount_field = "srv_last_discount_percentage";
+const sales_order_last_sale_discount_field = "srv_last_sale_discount_percentage";
 const sales_order_discount_table_field = "srv_discounts";
 const sales_order_discount_percentage_field = "discount_percentage";
 const sales_order_discount_total_field = "srv_total_discount_percentage";
@@ -161,25 +163,38 @@ function copy_item_value_to_all_rows(frm, cdt, cdn, fieldname) {
 	}
 }
 
-function validate_discount_percentage(cdt, cdn) {
+function validate_discount_percentage(
+	cdt,
+	cdn,
+	fieldname = sales_order_rate_discount_field,
+	label = "Discount (%) on Rate"
+) {
 	const row = locals[cdt][cdn];
-	const discount_percentage = flt(row[sales_order_rate_discount_field]);
+	const discount_percentage = flt(row[fieldname]);
 
 	if (discount_percentage < 0 || discount_percentage > 100) {
-		frappe.model.set_value(cdt, cdn, sales_order_rate_discount_field, 0);
-		frappe.throw(__("Discount (%) on Rate must be between 0 and 100."));
+		frappe.model.set_value(cdt, cdn, fieldname, 0);
+		frappe.throw(__("{0} must be between 0 and 100.", [__(label)]));
 	}
+}
+
+function get_item_discount_factor(discount_percentage = 0, sale_discount_percentage = 0) {
+	return (1 - flt(discount_percentage) / 100) * (1 - flt(sale_discount_percentage) / 100);
 }
 
 function get_previous_discounted_rate(row) {
 	const base_rate = flt(row[sales_order_base_rate_field]);
 	const discount_percentage = flt(row[sales_order_last_discount_field]);
+	const sale_discount_percentage = flt(row[sales_order_last_sale_discount_field]);
 
-	if (!base_rate || !discount_percentage) {
+	if (!base_rate || (!discount_percentage && !sale_discount_percentage)) {
 		return null;
 	}
 
-	return flt(base_rate * (1 - discount_percentage / 100), precision("rate", row));
+	return flt(
+		base_rate * get_item_discount_factor(discount_percentage, sale_discount_percentage),
+		precision("rate", row)
+	);
 }
 
 function is_previous_discounted_rate(row) {
@@ -194,7 +209,11 @@ function is_previous_discounted_rate(row) {
 
 function calculate_discounted_rate(row, base_rate) {
 	return flt(
-		base_rate * (1 - flt(row[sales_order_rate_discount_field]) / 100),
+		base_rate *
+			get_item_discount_factor(
+				row[sales_order_rate_discount_field],
+				row[sales_order_sale_discount_field]
+			),
 		precision("rate", row)
 	);
 }
@@ -202,20 +221,38 @@ function calculate_discounted_rate(row, base_rate) {
 function apply_rate_discount(frm, cdt, cdn) {
 	const row = locals[cdt][cdn];
 	const discount_percentage = flt(row[sales_order_rate_discount_field]);
+	const sale_discount_percentage = flt(row[sales_order_sale_discount_field]);
+	const last_discount_percentage = flt(row[sales_order_last_discount_field]);
+	const last_sale_discount_percentage = flt(row[sales_order_last_sale_discount_field]);
 	let base_rate = flt(row[sales_order_base_rate_field]);
 
 	if (row.__applying_srv_rate_discount) {
 		return;
 	}
 
-	if (discount_percentage) {
+	if (discount_percentage || sale_discount_percentage) {
 		if (!base_rate || (flt(row.rate) && !is_previous_discounted_rate(row))) {
 			base_rate = flt(row.rate);
 		}
 
 		// Item details load asynchronously. Do not turn an unloaded rate into
 		// a zero selling rate (ERPNext interprets that as a 100% discount).
-		if (!base_rate && !flt(row.rate) && !flt(row[sales_order_last_discount_field])) {
+		if (
+			!base_rate &&
+			!flt(row.rate) &&
+			!last_discount_percentage &&
+			!last_sale_discount_percentage
+		) {
+			return;
+		}
+
+		const target_rate = calculate_discounted_rate(row, base_rate);
+		if (
+			Math.abs(flt(row.rate) - target_rate) <= 0.000001 &&
+			Math.abs(flt(row[sales_order_base_rate_field]) - base_rate) <= 0.000001 &&
+			last_discount_percentage === discount_percentage &&
+			last_sale_discount_percentage === sale_discount_percentage
+		) {
 			return;
 		}
 
@@ -224,8 +261,9 @@ function apply_rate_discount(frm, cdt, cdn) {
 		frappe.model
 			.set_value(cdt, cdn, {
 				[sales_order_base_rate_field]: base_rate,
-				rate: calculate_discounted_rate(row, base_rate),
+				rate: target_rate,
 				[sales_order_last_discount_field]: discount_percentage,
+				[sales_order_last_sale_discount_field]: sale_discount_percentage,
 			})
 			.then(() => {
 				row.__applying_srv_rate_discount = false;
@@ -243,6 +281,7 @@ function apply_rate_discount(frm, cdt, cdn) {
 				rate: base_rate,
 				[sales_order_base_rate_field]: 0,
 				[sales_order_last_discount_field]: 0,
+				[sales_order_last_sale_discount_field]: 0,
 			})
 			.then(() => {
 				row.__applying_srv_rate_discount = false;
@@ -252,10 +291,13 @@ function apply_rate_discount(frm, cdt, cdn) {
 		return;
 	}
 
-	frappe.model.set_value(cdt, cdn, {
-		[sales_order_base_rate_field]: 0,
-		[sales_order_last_discount_field]: 0,
-	});
+	if (base_rate || last_discount_percentage || last_sale_discount_percentage) {
+		frappe.model.set_value(cdt, cdn, {
+			[sales_order_base_rate_field]: 0,
+			[sales_order_last_discount_field]: 0,
+			[sales_order_last_sale_discount_field]: 0,
+		});
+	}
 
 	refresh_discount_calculated_fields(frm, cdt, cdn);
 }
@@ -518,16 +560,28 @@ async function validate_item_varient_brand(frm, cdt, cdn) {
 function get_order_discount_percentage(frm) {
 	const rows = frm.doc[sales_order_discount_table_field];
 	if (Array.isArray(rows)) {
-		return rows.reduce(
-			(total, row) => total + flt(row[sales_order_discount_percentage_field]),
-			0
+		const remaining_factor = rows.reduce(
+			(factor, row) =>
+				factor * (1 - flt(row[sales_order_discount_percentage_field]) / 100),
+			1
 		);
+		return Math.round((1 - remaining_factor) * 1e11) / 1e9;
 	}
 	return flt(frm.doc[legacy_order_discount_field]);
 }
 
-function validate_order_discount_percentage(total) {
-	return total >= 0 && total <= 100;
+function validate_order_discount_percentage(percentage) {
+	return percentage >= 0 && percentage <= 100;
+}
+
+function validate_order_discount_rows(frm) {
+	const rows = frm.doc[sales_order_discount_table_field];
+	if (Array.isArray(rows)) {
+		return rows.every((row) =>
+			validate_order_discount_percentage(flt(row[sales_order_discount_percentage_field]))
+		);
+	}
+	return validate_order_discount_percentage(flt(frm.doc[legacy_order_discount_field]));
 }
 
 function parse_order_discount_percentage(value) {
@@ -552,7 +606,7 @@ function show_order_discount_validation_error(frm) {
 	frm.__srv_discount_validation_message_at = now;
 	frappe.msgprint({
 		title: __("Invalid Discount"),
-		message: __("Total discount from all Discount rows must be between 0 and 100%."),
+		message: __("Discount Amount (%) in each Discount row must be between 0 and 100%."),
 		indicator: "red",
 	});
 }
@@ -565,27 +619,107 @@ function hide_standard_sales_order_totals(frm) {
 	});
 }
 
-function apply_order_discount_total(frm, total) {
-	if (!validate_order_discount_percentage(total)) {
-		return false;
-	}
-
-	// Keep the legacy field in sync for the existing rate/tax integration,
-	// but do not refresh the complete form while a grid editor is committing.
+function sync_erp_order_discount_fields(frm, total) {
 	if (Object.prototype.hasOwnProperty.call(frm.doc, legacy_order_discount_field)) {
 		frm.doc[legacy_order_discount_field] = total;
 	}
 	if (Object.prototype.hasOwnProperty.call(frm.doc, sales_order_discount_total_field)) {
 		frm.doc[sales_order_discount_total_field] = total;
+	}
+
+	frm.doc.additional_discount_percentage = total;
+	if (total > 0) {
+		if (!frm.doc.apply_discount_on) {
+			frm.doc.apply_discount_on = "Grand Total";
+		}
+	} else {
+		frm.doc.discount_amount = 0;
+		frm.doc.base_discount_amount = 0;
+	}
+}
+
+function refresh_order_total_fields(frm) {
+	if (typeof frm.refresh_fields !== "function") {
+		return;
+	}
+	frm.refresh_fields([
+		"total",
+		"net_total",
+		"base_total",
+		"base_net_total",
+		"discount_amount",
+		"base_discount_amount",
+		"additional_discount_percentage",
+		"grand_total",
+		"rounded_total",
+		"base_grand_total",
+		"base_rounded_total",
+		"in_words",
+		"base_in_words",
+	]);
+}
+
+function apply_order_discount_total(frm, total, options = {}) {
+	if (!validate_order_discount_percentage(total)) {
+		return false;
+	}
+
+	sync_erp_order_discount_fields(frm, total);
+
+	if (options.live_input) {
+		if (frm.cscript?.calculate_discounted_totals) {
+			frm.cscript.calculate_discounted_totals();
+			refresh_order_total_fields(frm);
+		}
+		render_order_discount_breakdown(frm);
+		return true;
+	}
+
+	if (Object.prototype.hasOwnProperty.call(frm.doc, sales_order_discount_total_field)) {
 		frm.refresh_field(sales_order_discount_total_field);
+	}
+	if (frm.cscript?.calculate_taxes_and_totals) {
+		const result = frm.cscript.calculate_taxes_and_totals();
+		if (result && typeof result.then === "function") {
+			result.then(() => render_order_discount_breakdown(frm));
+		}
 	}
 	render_order_discount_breakdown(frm);
 	return true;
 }
 
 function get_order_discount_amounts(frm, total = get_order_discount_percentage(frm)) {
-	// This is an order-level discount. ERPNext's Grand Total is the amount
-	// before this discount, so Net Amount must be calculated directly from it.
+	const rounded_total = frm.doc.disable_rounded_total ? null : frm.doc.rounded_total;
+	const final_total = flt(
+		[rounded_total, frm.doc.grand_total, frm.doc.total].find(
+			(value) => value !== undefined && value !== null && value !== ""
+		)
+	);
+
+	if (total <= 0) {
+		return {
+			amount_before_discount: final_total,
+			discount_amount: 0,
+			amount_after_discount: final_total,
+		};
+	}
+
+	const erp_applied =
+		Math.abs(flt(frm.doc.additional_discount_percentage) - total) <= 0.0001 ||
+		flt(frm.doc.discount_amount) > 0;
+	if (erp_applied) {
+		const discount_amount = flt(frm.doc.discount_amount);
+		const pre_discount_base =
+			frm.doc.apply_discount_on === "Net Total"
+				? flt(frm.doc.net_total) + discount_amount
+				: flt(frm.doc.grand_total ?? frm.doc.total) + discount_amount;
+		return {
+			amount_before_discount: pre_discount_base,
+			discount_amount,
+			amount_after_discount: final_total,
+		};
+	}
+
 	const amount_before_discount = flt(frm.doc.grand_total ?? frm.doc.total);
 	const discount_amount = flt(amount_before_discount * (total / 100));
 	const amount_after_discount = Math.max(amount_before_discount - discount_amount, 0);
@@ -609,16 +743,19 @@ function render_order_discount_breakdown(frm) {
 	const total = get_order_discount_percentage(frm);
 	const amounts = get_order_discount_amounts(frm, total);
 	const currency = frm.doc.currency || frappe.defaults.get_default("currency");
-	const grand_total = format_currency(flt(frm.doc.grand_total || frm.doc.total), currency);
+	const grand_total = format_currency(amounts.amount_before_discount, currency);
 	const discount_amount = format_currency(amounts.discount_amount, currency);
 	const amount_after_discount = format_currency(amounts.amount_after_discount, currency);
+	let running_amount = amounts.amount_before_discount;
 	const row_html = rows.length
 		? rows
 				.map((row) => {
 					const name = frappe.utils.escape_html(row.discount_name || __("Discount"));
-					const percentage = flt(row[sales_order_discount_percentage_field], 2).toFixed(2);
+					const pct = flt(row[sales_order_discount_percentage_field]);
+					const step_discount = running_amount * (pct / 100);
+					running_amount = Math.max(running_amount - step_discount, 0);
 					return `<div class="d-flex justify-content-between py-1">
-						<span>${name}</span><span>${percentage}%</span>
+						<span>${name} (${flt(pct, 2).toFixed(2)}%)</span><span>- ${format_currency(step_discount, currency)}</span>
 					</div>`;
 				})
 				.join("")
@@ -632,7 +769,7 @@ function render_order_discount_breakdown(frm) {
 			<div class="font-weight-bold border-top pt-2 mt-2 mb-2">${__("Discount Breakdown")}</div>
 			${row_html}
 			<div class="d-flex justify-content-between border-top pt-2 mt-1">
-				<span>${__("Total Discount")}</span><span>${flt(total, 2).toFixed(2)}%</span>
+				<span>${__("Effective Cascading Discount")}</span><span>${flt(total, 2).toFixed(2)}%</span>
 			</div>
 			<div class="d-flex justify-content-between mt-3 py-1 text-muted">
 				<span>${__("Discount Amount")}</span><span>- ${discount_amount}</span>
@@ -645,6 +782,11 @@ function render_order_discount_breakdown(frm) {
 }
 
 function sync_order_discount_table(frm) {
+	if (!validate_order_discount_rows(frm)) {
+		show_order_discount_validation_error(frm);
+		return false;
+	}
+
 	const total = get_order_discount_percentage(frm);
 	if (!validate_order_discount_percentage(total)) {
 		show_order_discount_validation_error(frm);
@@ -685,19 +827,13 @@ function setup_order_discount_input_commit(frm) {
 				row.__unsaved = 1;
 				frm.dirty();
 
-				const total = get_order_discount_percentage(frm);
-				if (!validate_order_discount_percentage(total)) {
+				if (!validate_order_discount_percentage(percentage) || !validate_order_discount_rows(frm)) {
 					show_order_discount_validation_error(frm);
 					return;
 				}
 
-				if (Object.prototype.hasOwnProperty.call(frm.doc, legacy_order_discount_field)) {
-					frm.doc[legacy_order_discount_field] = total;
-				}
-				if (Object.prototype.hasOwnProperty.call(frm.doc, sales_order_discount_total_field)) {
-					frm.doc[sales_order_discount_total_field] = total;
-				}
-				render_order_discount_breakdown(frm);
+				const total = get_order_discount_percentage(frm);
+				apply_order_discount_total(frm, total, { live_input: true });
 			}
 		)
 		.on("focusin.srvOrderDiscount", `[data-fieldname="${sales_order_discount_percentage_field}"] input`, (event) => {
@@ -921,9 +1057,20 @@ frappe.ui.form.on("Sales Order", {
 	marketed_by(frm) {
 		copy_parent_value_to_items(frm, "marketed_by");
 	},
+
+	validate(frm) {
+		if (Array.isArray(frm.doc[sales_order_discount_table_field])) {
+			if (!sync_order_discount_table(frm)) {
+				frappe.validated = false;
+			}
+		}
+	},
 });
 
 frappe.ui.form.on("Sales Order Discount Detail", {
+	discount_name(frm) {
+		render_order_discount_breakdown(frm);
+	},
 	discount_percentage(frm, cdt, cdn) {
 		return sync_order_discount_table(frm, cdt, cdn);
 	},
@@ -985,7 +1132,12 @@ frappe.ui.form.on("Sales Order Item", {
 	price_list_rate: schedule_rate_discount,
 
 	srv_discount_percentage(frm, cdt, cdn) {
-		validate_discount_percentage(cdt, cdn);
+		validate_discount_percentage(cdt, cdn, sales_order_rate_discount_field, "Discount (%) on Rate");
+		apply_rate_discount(frm, cdt, cdn);
+	},
+
+	srv_sale_discount_percentage(frm, cdt, cdn) {
+		validate_discount_percentage(cdt, cdn, sales_order_sale_discount_field, "Sale Discount (%)");
 		apply_rate_discount(frm, cdt, cdn);
 	},
 
@@ -1003,6 +1155,10 @@ frappe.ui.form.on("Sales Order Item", {
 	qty(frm, cdt, cdn) {
 		refresh_discount_calculated_fields(frm, cdt, cdn);
 		refresh_pending_qty(frm, cdt, cdn);
+	},
+
+	items_remove(frm) {
+		setTimeout(() => render_order_discount_breakdown(frm), 0);
 	},
 
 	delivered_qty: refresh_pending_qty,

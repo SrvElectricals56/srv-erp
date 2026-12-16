@@ -4,7 +4,7 @@ import json
 
 import frappe
 
-from .constants import CUSTOM_DISCOUNT_FIELD
+from .constants import CUSTOM_DISCOUNT_FIELD, LAST_SALE_DISCOUNT_FIELD, SALE_DISCOUNT_FIELD
 
 
 def create_sales_order_item_rate_discount_custom_fields():
@@ -25,10 +25,21 @@ def create_sales_order_item_rate_discount_custom_fields():
 					"read_only": 1,
 				},
 				{
+					"columns": 1,
+					"fieldname": SALE_DISCOUNT_FIELD,
+					"fieldtype": "Percent",
+					"in_list_view": 1,
+					"insert_after": CUSTOM_DISCOUNT_FIELD,
+					"label": "Sale Discount (%)",
+					"default": "0",
+					"no_copy": 1,
+					"read_only": 0,
+				},
+				{
 					"fieldname": "srv_rate_before_discount",
 					"fieldtype": "Currency",
 					"hidden": 1,
-					"insert_after": CUSTOM_DISCOUNT_FIELD,
+					"insert_after": SALE_DISCOUNT_FIELD,
 					"label": "Rate Before SRV Discount",
 					"no_copy": 1,
 				},
@@ -38,6 +49,14 @@ def create_sales_order_item_rate_discount_custom_fields():
 					"hidden": 1,
 					"insert_after": "srv_rate_before_discount",
 					"label": "Last SRV Discount (%)",
+					"no_copy": 1,
+				},
+				{
+					"fieldname": LAST_SALE_DISCOUNT_FIELD,
+					"fieldtype": "Percent",
+					"hidden": 1,
+					"insert_after": "srv_last_discount_percentage",
+					"label": "Last Sale Discount (%)",
 					"no_copy": 1,
 				},
 			]
@@ -63,15 +82,34 @@ def clear_standard_discount_grid_overrides():
 
 def merge_discount_into_item_grid_columns(columns):
 	columns = [dict(column) for column in (columns or [])]
-	if any(column.get("fieldname") == CUSTOM_DISCOUNT_FIELD for column in columns):
+	required_fields = (CUSTOM_DISCOUNT_FIELD, SALE_DISCOUNT_FIELD)
+	has_all_required = all(
+		any(column.get("fieldname") == fieldname for column in columns)
+		for fieldname in required_fields
+	)
+	if has_all_required:
 		return columns
 
-	discount_column = {"fieldname": CUSTOM_DISCOUNT_FIELD, "columns": 1}
-	rate_index = next(
-		(index for index, column in enumerate(columns) if column.get("fieldname") == "rate"),
-		len(columns) - 1,
-	)
-	columns.insert(rate_index + 1, discount_column)
+	if not any(column.get("fieldname") == CUSTOM_DISCOUNT_FIELD for column in columns):
+		rate_index = next(
+			(index for index, column in enumerate(columns) if column.get("fieldname") == "rate"),
+			len(columns) - 1,
+		)
+		columns.insert(rate_index + 1, {"fieldname": CUSTOM_DISCOUNT_FIELD, "columns": 1})
+
+	if not any(column.get("fieldname") == SALE_DISCOUNT_FIELD for column in columns):
+		after_index = next(
+			(
+				index
+				for index, column in enumerate(columns)
+				if column.get("fieldname") == CUSTOM_DISCOUNT_FIELD
+			),
+			next(
+				(index for index, column in enumerate(columns) if column.get("fieldname") == "rate"),
+				len(columns) - 1,
+			),
+		)
+		columns.insert(after_index + 1, {"fieldname": SALE_DISCOUNT_FIELD, "columns": 1})
 
 	width = sum(max(int(column.get("columns") or 1), 1) for column in columns)
 	while width > 10:
@@ -88,7 +126,7 @@ def merge_discount_into_item_grid_columns(columns):
 				(
 					column
 					for column in columns
-					if column.get("fieldname") != CUSTOM_DISCOUNT_FIELD
+					if column.get("fieldname") not in required_fields
 					and int(column.get("columns") or 1) > 1
 				),
 				None,
@@ -99,7 +137,7 @@ def merge_discount_into_item_grid_columns(columns):
 			continue
 
 		for index in range(len(columns) - 1, -1, -1):
-			if columns[index].get("fieldname") != CUSTOM_DISCOUNT_FIELD:
+			if columns[index].get("fieldname") not in required_fields:
 				width -= int(columns[index].get("columns") or 1)
 				columns.pop(index)
 				break
@@ -147,6 +185,7 @@ def set_sales_order_item_discount_grid_columns():
 	field_properties = {
 		"item_code": {"columns": 2, "in_list_view": 1},
 		CUSTOM_DISCOUNT_FIELD: {"columns": 1, "in_list_view": 1},
+		SALE_DISCOUNT_FIELD: {"columns": 1, "in_list_view": 1},
 	}
 	for fieldname, properties in field_properties.items():
 		for property_name, value in properties.items():
