@@ -5,6 +5,9 @@ import unittest
 import frappe
 
 TESTS = (
+	"srv_erp.tests.test_smart_dsr_background_routes.TestBackgroundRoutes",
+	"srv_erp.tests.test_smart_dsr_fuel_expenses.TestFuelSettlement",
+	"srv_erp.tests.test_google_routes.TestGoogleRoutes",
 	"srv_erp.tests.test_collection_balance_methods.TestCollectionBalanceMethods",
 	"srv_erp.tests.test_dsr_balance.TestDSRBalance",
 	"srv_erp.tests.test_home_collections.TestHomeCollections",
@@ -45,6 +48,7 @@ TESTS = (
 	"srv_erp.tests.test_smart_dsr_vehicle_number.TestVehicleNumber",
 	"srv_erp.tests.test_smart_dsr_vehicle_number.TestSimpleVehicleForm",
 	"srv_erp.tests.test_smart_dsr_visit_dealers.TestVisitDealerOptions",
+	"srv_erp.tests.test_smart_dsr_settings_access.TestDSRSettingsAccess",
 	"srv_erp.tests.test_smart_dsr_setup.TestSmartDSRInstallation",
 	"srv_erp.tests.test_home_direct_balance",
 	"srv_erp.tests.test_smart_dsr.TestPolicy",

@@ -1,8 +1,9 @@
 {% extends "templates/web.html" %}
 {% block title %}Smart DSR · SRV Electricals{% endblock %}
 {% block head_include %}
+<link rel="stylesheet" href="/assets/srv_erp/smart_dsr/route-map.css?v=google-routes-20261216-1">
 {% include "srv_erp/templates/includes/smart_dsr_theme.html" %}
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><link rel="stylesheet" href="/assets/srv_erp/smart_dsr/app.css?v=party-picker-20261121-15"><link rel="stylesheet" href="/assets/srv_erp/smart_dsr/frappe-theme.css?v=20261119-1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><link rel="stylesheet" href="/assets/srv_erp/smart_dsr/app.css?v=duty-off-position-20261216-3"><link rel="stylesheet" href="/assets/srv_erp/smart_dsr/frappe-theme.css?v=20261119-1">
 {% endblock %}
 {% block page_content %}
 {% if salesperson_home and not smart_dsr_embedded %}<div style="display:flex;justify-content:flex-end;padding:12px"><a class="button" href="/app/home" target="_top">Home</a></div>{% endif %}
@@ -11,5 +12,6 @@
 <script src="/assets/srv_erp/smart_dsr/overdues-page.js?v=20261121-5" defer></script>
 <script src="/assets/srv_erp/smart_dsr/expenses-page.js?v=20261121-3" defer></script>
 <script src="/assets/srv_erp/smart_dsr/party-items-page.js?v=20261121-8" defer></script>
-<script src="/assets/srv_erp/smart_dsr/app.js?v=visit-photo-verification-20261126" defer></script>
+<script src="/assets/srv_erp/smart_dsr/route-map.js?v=google-routes-20261216-1" defer></script>
+<script src="/assets/srv_erp/smart_dsr/app.js?v=duty-off-position-20261216-7" defer></script>
 {% endblock %}

@@ -1,261 +1,77 @@
-/* Display recorded observations; never infer roads or change reimbursement distance. */
+/* One Google map component for the salesperson and administrator route views. */
 (() => {
 	"use strict";
-	const coordinate = (value, limit) =>
-		value !== null &&
-		value !== undefined &&
-		typeof value !== "boolean" &&
-		String(value).trim() !== "" &&
-		Number.isFinite(Number(value)) &&
-		Math.abs(Number(value)) <= limit;
-	const usableLocation = (point) =>
-		coordinate(point.latitude, 90) &&
-		coordinate(point.longitude, 180) &&
-		(point.accuracy == null ||
-			point.accuracy === "" ||
-			(Number.isFinite(Number(point.accuracy)) && Number(point.accuracy) >= 0)) &&
-		!(
-			Number(point.latitude) === 0 &&
-			Number(point.longitude) === 0 &&
-			!(Number(point.accuracy) > 0)
-		);
-	const markup = () =>
-		`<section class="dsr-route-section"><div class="dsr-route-toolbar"><h3>Travelled Route</h3><button type="button" data-route-refresh>Refresh Route</button><button type="button" data-route-fit>Show Full Route</button></div><p data-route-status role="status">Loading recorded GPS route…</p><div class="dsr-route-map" data-route-map role="region" aria-label="Salesperson travelled route map"></div><div class="dsr-route-legend"><span>Verified travel</span><span class="approximate">Approximate travel</span><span class="gap">Gaps are not connected</span></div><p class="hint">Recorded GPS points show the observed journey, not an exact road route. Green: start · Purple: dealer stops · Red: end · Blue: latest location. Active duties refresh every 30 seconds.</p><p class="hint" data-route-tiles></p></section>`;
-	function mount(dialog, fetchRoute) {
-		const section = dialog.querySelector(".dsr-route-section");
-		const canvas = section.querySelector("[data-route-map]");
+	let loader;
+	function loadMaps(key) {
+		if (window.google?.maps?.Map) return Promise.resolve(window.google.maps);
+		if (loader) return loader;
+		loader = new Promise((resolve, reject) => {
+			const script = document.createElement("script");
+			const timeout = setTimeout(() => reject(Error("Google Maps loading timed out.")), 20000);
+			window.smartDSRGoogleMapsReady = () => { clearTimeout(timeout); resolve(window.google.maps); };
+			script.src = `https://maps.googleapis.com/maps/api/js?key=${encodeURIComponent(key)}&callback=smartDSRGoogleMapsReady&loading=async&v=quarterly`;
+			script.async = true;
+			script.onerror = () => { clearTimeout(timeout); loader = null; reject(Error("Google Maps could not load.")); };
+			document.head.append(script);
+		});
+		return loader;
+	}
+	const markup = () => `<section class="dsr-route-section"><div class="dsr-route-toolbar"><h3>Travelled Route</h3><button type="button" data-route-refresh>Calculate road KM</button></div><p data-route-status role="status">Loading journey…</p><div data-route-map class="dsr-route-map" hidden></div><p class="hint">Road totals update every 12 minutes while this view is open. Roads between GPS fixes, including missing tracking sections, are estimates. Actual detours during gaps cannot be confirmed.</p><p class="hint" data-route-evidence></p></section>`;
+	function mount(container, fetchRoute, onUpdate) {
+		const section = container.querySelector(".dsr-route-section");
 		const status = section.querySelector("[data-route-status]");
-		let map,
-			layers,
-			bounds,
-			timer,
-			resizeObserver,
-			loading = false,
-			disposed = false,
-			fitted = false;
-		const date = (value) => {
-			if (!value) return "—";
-			const stamp = new Date(String(value).replace(" ", "T"));
-			if (Number.isNaN(stamp.getTime())) return String(value);
-			return (
-				stamp
-					.toLocaleDateString("en-GB", {
-						timeZone: "Asia/Kolkata",
-						day: "2-digit",
-						month: "2-digit",
-						year: "2-digit",
-					})
-					.replaceAll("/", "-") +
-				", " +
-				stamp.toLocaleTimeString("en-IN", {
-					timeZone: "Asia/Kolkata",
-					hour: "2-digit",
-					minute: "2-digit",
-					hour12: true,
-				})
-			);
+		const button = section.querySelector("[data-route-refresh]");
+		const canvas = section.querySelector("[data-route-map]");
+		let disposed = false, busy = false, timer, map, objects = [];
+		const cleanup = () => {
+			disposed = true; clearTimeout(timer);
+			objects.forEach((object) => object.setMap(null)); objects = [];
+			container.removeEventListener("close", cleanup);
 		};
-		const popup = (text) => {
-			const node = document.createElement("div");
-			node.textContent = text;
-			return node;
-		};
-		function cleanup() {
-			if (disposed) return;
-			disposed = true;
-			clearInterval(timer);
-			resizeObserver?.disconnect();
-			if (map) {
-				map.stop();
-				map.remove();
-			}
-			dialog.removeEventListener("close", cleanup);
-		}
-		dialog.addEventListener("close", cleanup);
-		dialog.routeCleanup = cleanup;
-		const fit = () => {
-			if (bounds?.isValid()) {
-				map.invalidateSize();
-				map.fitBounds(bounds, { padding: [30, 30], maxZoom: 16, animate: false });
-			}
-		};
-		section.querySelector("[data-route-fit]").onclick = fit;
+		container.addEventListener("close", cleanup); container.routeCleanup = cleanup;
 		async function refresh() {
-			if (disposed || loading) return;
-			if (!section.isConnected || !dialog.open) return cleanup();
-			loading = true;
-			const button = section.querySelector("[data-route-refresh]");
-			button.disabled = true;
+			if (disposed || busy || !section.isConnected || container.open === false) return;
+			busy = true; button.disabled = true; clearTimeout(timer);
+			status.textContent = "Calculating Google road distance…";
 			try {
-				if (!window.L) throw Error("Map library unavailable. Reload this page to retry.");
 				const data = await fetchRoute();
 				if (disposed || !section.isConnected) return;
-				const recordedPoints = data.points || [],
-					recordedVisits = data.visits || [];
-				const points = recordedPoints.filter(usableLocation),
-					visits = recordedVisits.filter(usableLocation);
-				const skippedPoints = recordedPoints.length - points.length,
-					skippedVisits = recordedVisits.length - visits.length;
-				status.textContent = `${points.length} GPS points · ${
-					recordedVisits.length
-				} dealer stops · ${(data.gaps || []).length} tracking gaps · Verified: ${Number(
-					data.verified_km || 0,
-				).toFixed(2)} KM · Estimated: ${Number(
-					data.estimated_km ?? data.verified_km ?? 0,
-				).toFixed(2)} KM${
-					points.length
-						? " · Latest GPS: " + date(points[points.length - 1].captured_at)
-						: " · No GPS route recorded for this duty"
-				}`;
-				if (skippedPoints)
-					status.textContent += ` · ${skippedPoints} GPS point(s) without a usable location are not plotted`;
-				if (skippedVisits)
-					status.textContent += ` · ${skippedVisits} dealer stop(s) without a usable location are not plotted`;
-				if (!points.length && !visits.length) {
-					canvas.hidden = true;
-					if (layers) layers.clearLayers();
-				} else {
+				const count = (data.points || []).length;
+				section.querySelector("[data-route-evidence]").textContent = `${count} GPS readings · Verified GPS: ${Number(data.verified_km || 0).toFixed(2)} KM`;
+				status.textContent = data.total_km == null ? (data.route_message || "Google route unavailable.") : `Total Journey: ${Number(data.total_km).toFixed(2)} KM · Google road estimate`;
+				onUpdate?.(data);
+				objects.forEach((object) => object.setMap(null)); objects = [];
+				const points = (data.points || []).filter(p => Number.isFinite(p.latitude) && Number.isFinite(p.longitude) && Math.abs(p.latitude) <= 90 && Math.abs(p.longitude) <= 180 && !(p.latitude === 0 && p.longitude === 0));
+				if (data.maps_browser_key && (points.length || data.segments?.length)) {
+					const maps = await loadMaps(data.maps_browser_key);
+					if (disposed) return;
 					canvas.hidden = false;
-					if (!map) {
-						map = L.map(canvas, {
-							preferCanvas: false,
-							scrollWheelZoom: false,
-							trackResize: false,
-							zoomAnimation: false,
-							fadeAnimation: false,
-							markerZoomAnimation: false,
-							inertia: false,
-						}).setView([22.5, 79], 5);
-						L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
-							maxZoom: 19,
-							attribution:
-								'&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors',
-						})
-							.on("tileerror", () => {
-								section.querySelector("[data-route-tiles]").textContent =
-									"Some background map tiles could not load. The recorded route remains visible.";
-							})
-							.addTo(map);
-						layers = L.layerGroup().addTo(map);
-						if (window.ResizeObserver) {
-							resizeObserver = new ResizeObserver(() => {
-								if (!disposed && canvas.isConnected)
-									map.invalidateSize({ animate: false, pan: false });
-							});
-							resizeObserver.observe(canvas);
-						}
+					if (!map) map = new maps.Map(canvas, {center: {lat: 22.5, lng: 79}, zoom: 5, mapTypeControl: false, streetViewControl: false});
+					const bounds = new maps.LatLngBounds();
+					for (const segment of data.segments) {
+						const path = segment.coordinates.map(([lat, lng]) => ({lat, lng}));
+						path.forEach((point) => bounds.extend(point));
+						objects.push(new maps.Polyline({map, path, strokeColor: "#0d9488", strokeWeight: 4}));
 					}
-					layers.clearLayers();
-					bounds = L.latLngBounds([]);
-					points.forEach((point) => bounds.extend([point.latitude, point.longitude]));
-					const locations = new Set(
-						points.map(
-							(point) => `${Number(point.latitude)},${Number(point.longitude)}`,
-						),
-					);
-					for (const segment of data.segments || []) {
-						if (
-							!segment.coordinates?.length ||
-							segment.coordinates.some(
-								(pair) =>
-									!coordinate(pair[0], 90) ||
-									!coordinate(pair[1], 180) ||
-									!locations.has(`${Number(pair[0])},${Number(pair[1])}`),
-							)
-						)
-							continue;
-						L.polyline(segment.coordinates, {
-							color: segment.kind === "verified" ? "#2563eb" : "#d97706",
-							weight: 4,
-							dashArray: segment.kind === "verified" ? null : "7 7",
-						})
-							.bindPopup(
-								popup(
-									`${
-										segment.kind === "verified" ? "Verified" : "Approximate"
-									} travel: ${date(segment.started_at)} → ${date(
-										segment.ended_at,
-									)}`,
-								),
-							)
-							.addTo(layers);
+					for (const point of points) bounds.extend({lat: point.latitude, lng: point.longitude});
+					for (const visit of data.visits || []) {
+						if (!Number.isFinite(visit.latitude) || !Number.isFinite(visit.longitude) || (visit.latitude === 0 && visit.longitude === 0)) continue;
+						objects.push(new maps.Marker({map, position: {lat: visit.latitude, lng: visit.longitude}, title: `Dealer stop: ${visit.customer || "Visit"}`}));
 					}
-					const marker = (point, color, text, radius = 7) =>
-						L.circleMarker([point.latitude, point.longitude], {
-							radius,
-							color: "#fff",
-							weight: 2,
-							fillColor: color,
-							fillOpacity: 1,
-						})
-							.bindPopup(popup(text))
-							.addTo(layers);
-					for (const [index, visit] of visits.entries()) {
-						if (visit.latitude == null || visit.longitude == null) continue;
-						bounds.extend([visit.latitude, visit.longitude]);
-						marker(
-							visit,
-							"#7c3aed",
-							`Dealer stop ${index + 1}: ${visit.customer} · ${date(
-								visit.arrived_at,
-							)} → ${date(visit.departed_at)} · ${visit.status}`,
-						);
+					for (const [point, title] of [[points[0], "Start"], [points[points.length - 1], data.status === "Active" ? "Latest GPS" : "End"]]) {
+						if (point) objects.push(new maps.Marker({map, position: {lat: point.latitude, lng: point.longitude}, title}));
 					}
-					for (const gap of data.gaps || []) {
-						if (!usableLocation(gap)) continue;
-						marker(
-							gap,
-							"#64748b",
-							`${gap.reason}: ${date(gap.from)} → ${date(gap.to)}`,
-							4,
-						);
+					map.fitBounds(bounds);
+					if (!data.segments?.length) {
+						status.textContent += " · Recorded locations shown; no road route is available yet.";
 					}
-					if (points.length) {
-						const first = points[0],
-							last = points[points.length - 1];
-						marker(
-							first,
-							"#16a34a",
-							`First recorded location · ${date(
-								first.captured_at,
-							)} · Accuracy ±${Math.round(first.accuracy)} m`,
-							9,
-						);
-						marker(
-							last,
-							data.status === "Active" ? "#2563eb" : "#dc2626",
-							`${
-								data.status === "Active" ? "Latest" : "Last recorded"
-							} location · ${date(last.captured_at)} · Accuracy ±${Math.round(
-								last.accuracy,
-							)} m`,
-							8,
-						);
-						L.circle([last.latitude, last.longitude], {
-							radius: Math.min(Number(last.accuracy), 5000),
-							color: "#64748b",
-							weight: 1,
-							fillOpacity: 0.08,
-						}).addTo(layers);
-					}
-					if (!fitted) {
-						fit();
-						fitted = bounds.isValid();
-					} else map.invalidateSize();
-				}
-				if (data.status !== "Active") clearInterval(timer);
+				} else canvas.hidden = true;
+				if (data.status === "Active") timer = setTimeout(refresh, Math.max(720, data.update_interval_seconds || 720) * 1000);
 			} catch (error) {
-				if (!disposed)
-					status.textContent = `Route could not be loaded: ${error.message}. Use Refresh Route to retry.`;
-			} finally {
-				loading = false;
-				if (!disposed) button.disabled = false;
-			}
+				if (!disposed) status.textContent = error.message || "Google route could not be calculated.";
+			} finally { busy = false; if (!disposed) button.disabled = false; }
 		}
-		section.querySelector("[data-route-refresh]").onclick = refresh;
-		timer = setInterval(refresh, 30000);
-		refresh();
-		return cleanup;
+		button.onclick = refresh; refresh(); return cleanup;
 	}
 	window.SmartDSRRoute = { markup, mount };
 })();

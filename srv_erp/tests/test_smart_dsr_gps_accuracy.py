@@ -70,6 +70,7 @@ class TestGPSAccuracy(unittest.TestCase):
 			return row
 
 		with (
+			patch.object(frappe, "enqueue"),
 			patch.object(api, "duty_doc", return_value=duty),
 			patch.object(api, "identity"),
 			patch.object(

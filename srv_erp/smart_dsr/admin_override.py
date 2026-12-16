@@ -91,8 +91,11 @@ def transition(doc, status, request_key, why, resolutions=None):
 	# Keep pending visits and incomplete evidence as recorded; do not manufacture completion.
 	note = "Administrator duty override; missing details were not required."
 	doc.gps_exception = ((doc.gps_exception or "") + "\n" + note).strip()
-	doc.closing_balance = api.cash_balance(doc)
+	api.recalculate(doc)
 	api.save(doc)
+	from .fuel_expenses import sync_report
+
+	sync_report(doc)
 	api.event(doc, "Duty ON" if status == "Active" else "Duty OFF", note)
 	return admin.response_audit(
 		admin.audit(
@@ -154,6 +157,11 @@ def edit(doc, changes, why, request_key):
 		else:
 			doc.ended_at = doc.ended_at or now_datetime()
 			doc.gps_status = "Stopped"
+	if doc.status in ("Closed", "Finalized") and previous_status == "Active":
+		final_status = doc.status
+		doc.status = "Closed"
+		api.recalculate(doc)
+		doc.status = final_status
 	if "opening_balance" in changes:
 		openings = frappe.get_all(
 			"DSR Cash Ledger", filters={"duty": doc.name, "transaction_type": "Opening"}, pluck="name"

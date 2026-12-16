@@ -503,17 +503,6 @@ body {
 	opacity: 1;
 }
 
-.dsr-route-section { margin: 18px 0; border: 1px solid var(--dsr-border); padding: 16px; border-radius: 10px; }
-.dsr-route-map { height: 420px; width: 100%; border-radius: 8px; background: #eef2f6; }
-.dsr-route-toolbar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-bottom: 12px; }
-.dsr-route-toolbar h3 { margin: 0 auto 0 0; }
-.dsr-route-legend { display: flex; gap: 15px; flex-wrap: wrap; font-size: 12px; margin: 10px 0; }
-.dsr-route-legend span::before { content: ''; display: inline-block; width: 18px; border-top: 3px solid #2563eb; margin-right: 6px; vertical-align: middle; }
-.dsr-route-legend .approximate::before { border-top: 3px dashed #d97706; }
-.dsr-route-legend .gap::before { border-top: 3px dotted var(--text-muted); }
-.dsr-route-map .leaflet-container { font: inherit; }
-@media(max-width: 600px) { .dsr-route-map { height: 320px; } .dsr-route-section { padding: 10px; } }
-
 /* Responsive control panel, including narrow viewports and browser zoom. */
 #dsr-admin { min-width: 0; }
 #dsr-admin .admin-sidebar { overflow-y: auto; overscroll-behavior: contain; }
@@ -537,7 +526,6 @@ body {
 #dsr-admin .photo-grid img { max-width: 100%; height: auto; }
 #dsr-admin .photo-grid figcaption { overflow-wrap: anywhere; }
 #dsr-admin .detail-grid { max-width: 100%; }
-#dsr-admin .dsr-route-map { height: clamp(240px, 45dvh, 420px); }
 @media (min-width: 701px) and (max-width: 900px) {
 	#dsr-admin .admin-sidebar { position: static; width: auto; padding: 16px; }
 	#dsr-admin .admin-brand { margin-bottom: 15px; }
@@ -551,7 +539,6 @@ body {
 	#dsr-admin select,
 	#dsr-admin textarea { font-size: 16px; }
 	#admin-dialog { padding: 16px; }
-	#dsr-admin .dsr-route-toolbar button { flex: 1 1 120px; }
 }
 @media (max-width: 480px) {
 	#dsr-admin .filters { grid-template-columns: minmax(0, 1fr); }
@@ -563,7 +550,6 @@ body {
 }
 @media (max-height: 500px) and (orientation: landscape) {
 	#admin-dialog { padding: 12px; max-height: calc(100dvh - 16px); }
-	#dsr-admin .dsr-route-map { height: 240px; }
 }
 
 
@@ -808,3 +794,16 @@ body {
 #dsr-admin .vehicle-documents input[type="checkbox"] { width: auto; flex: 0 0 auto; }
 #dsr-admin .vehicle-add-details { display: grid; gap: 12px; flex-basis: 100%; min-width: 0; }
 @media (max-width: 600px) { #dsr-admin #admin-dialog.vehicle-form-dialog form { grid-template-columns: minmax(0, 1fr); } }
+
+#dsr-admin .admin-photo-thumbnail,
+#dsr-admin .photo-grid a {
+	display: inline-flex; width: 112px; height: 112px; padding: 0;
+	overflow: hidden; border: 1px solid var(--dsr-border); border-radius: 8px;
+	background: var(--control-bg); cursor: zoom-in;
+}
+#dsr-admin .admin-photo-thumbnail img,
+#dsr-admin .photo-grid a img {
+	width: 100%; height: 100%; max-height: none; object-fit: cover;
+}
+#dsr-admin dialog.admin-photo-preview { width: min(960px, 94vw); max-height: 92dvh; padding: 20px; }
+#dsr-admin .admin-photo-preview > img { display: block; width: 100%; height: auto; max-height: 75dvh; object-fit: contain; }

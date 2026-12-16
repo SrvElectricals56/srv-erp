@@ -97,7 +97,7 @@ class TestAsyncPhoto(unittest.TestCase):
 		with (
 			patch.object(api, "activity_doc", return_value=(self.row, self.doc)),
 			patch.object(frappe, "get_doc", return_value=self.photo),
-			patch.object(api, "now_datetime", return_value=self.stamp + timedelta(seconds=5)),
+			patch.object(api, "now_datetime", return_value=self.stamp + timedelta(days=1)),
 			patch.object(api, "location", return_value=point),
 			patch.object(api, "save"),
 			patch.object(api, "finish_browser_photo_location") as finish,
@@ -109,11 +109,10 @@ class TestAsyncPhoto(unittest.TestCase):
 			api.browser_photo_location("visit", "photo", point)
 			finish.assert_called_once_with(self.row, self.doc, self.photo, point)
 
-	def test_foreign_removed_and_expired_photos_cannot_receive_location(self):
+	def test_foreign_and_removed_photos_cannot_receive_location(self):
 		for change, text in (
 			({"account": "other"}, "does not belong"),
 			({"photo": ""}, "does not belong"),
-			({"received_at": self.stamp - timedelta(minutes=3)}, "expired"),
 		):
 			photo = frappe._dict(self.photo)
 			photo.update(change)

@@ -180,7 +180,10 @@
 			added_by_name: "Added By",
 			allocated_to_name: "Allocated Salesperson",
 			allocated_to: "Allocated Salesperson User",
-			estimated_km: "Estimated Tracked KM",
+			estimated_km: "GPS Estimate KM",
+			total_km: "Total Journey KM",
+			distance_source: "Distance Source",
+			route_status: "Road Calculation",
 			odometer_start: "Starting Meter (KM)",
 			odometer_end: "Ending Meter (KM)",
 			odometer_distance: "Meter Distance (KM)",
@@ -486,6 +489,7 @@
 	}
 	function value(key, v) {
 		if (v == null || v === "") return "—";
+		if (key === "route_status" && v === "awaiting_google") return "Google setup pending";
 		if (key === "dealer_details")
 			return `<div class="ledger-dealer"><strong>${esc(v.name || v.dealer_id)}</strong>${
 				v.dealer_id && v.dealer_id !== v.name ? `<small>${esc(v.dealer_id)}</small>` : ""
@@ -628,7 +632,7 @@
 	}
 	function dutyRecordsTable(rows) {
 		const labels = { Active: "Duty ON", Closed: "Duty OFF", Finalized: "Finalized" };
-		return `<div class="table-scroll duty-records-scroll" role="region" aria-label="Duty records" tabindex="0"><table class="duty-records-table"><colgroup><col style="width:12%"><col style="width:19%"><col style="width:10%"><col style="width:12%"><col style="width:21%"><col style="width:8%"><col style="width:11%"><col style="width:7%"></colgroup><thead><tr><th>Date / Duty</th><th>Salesperson</th><th>Status</th><th>Vehicle Number</th><th>Duty Time</th><th class="duty-numeric">GPS KM</th><th class="duty-numeric">Closing Balance</th><th>Details</th></tr></thead><tbody>${
+		return `<div class="table-scroll duty-records-scroll" role="region" aria-label="Duty records" tabindex="0"><table class="duty-records-table"><colgroup><col style="width:12%"><col style="width:19%"><col style="width:10%"><col style="width:12%"><col style="width:21%"><col style="width:8%"><col style="width:11%"><col style="width:7%"></colgroup><thead><tr><th>Date / Duty</th><th>Salesperson</th><th>Status</th><th>Vehicle Number</th><th>Duty Time</th><th class="duty-numeric">Total KM</th><th class="duty-numeric">Closing Balance</th><th>Details</th></tr></thead><tbody>${
 			rows
 				.map(
 					(row) =>
@@ -663,10 +667,10 @@
 								? "—"
 								: esc(durationValue("duty_minutes", row.duty_minutes))
 						}</small></div></td><td class="duty-numeric">${
-							row.verified_km == null
+							row.total_km == null
 								? "—"
 								: esc(
-										Number(row.verified_km).toLocaleString("en-IN", {
+										Number(row.total_km).toLocaleString("en-IN", {
 											maximumFractionDigits: 2,
 										}),
 									)
@@ -1251,7 +1255,7 @@
 				: ""
 		}${
 			s.page === "expenses"
-				? '<p class="hint">Expense records include verified-distance fuel and meal entitlements. Expenses do not reduce DSR closing balances.</p>'
+				? '<p class="hint">Fuel reimbursement uses Google journey KM at Duty OFF. Automatic fuel, meal and night stay expenses reduce closing balance.</p>'
 				: ""
 		}${table(
 			s.result.rows,
@@ -1268,6 +1272,24 @@
 		)}</div></section><footer>Financial changes preserve original transactions and audit history.</footer></div><dialog id="admin-dialog"></dialog>`;
 		bind();
 	}
+	function photoThumbnail(url, label = "Photo") {
+		return `<button type="button" class="admin-photo-thumbnail" data-photo-preview="${esc(url)}" aria-label="Enlarge ${esc(label)}"><img src="${esc(url)}" alt="${esc(label)}" loading="lazy"></button>`;
+	}
+	root.addEventListener("click", (event) => {
+		const thumbnail = event.target.closest("[data-photo-preview], .photo-grid a");
+		if (!thumbnail) return;
+		const url = thumbnail.dataset.photoPreview || thumbnail.getAttribute("href");
+		if (!url || !/^\/(?:private\/)?files\//.test(url)) return;
+		event.preventDefault();
+		const preview = document.createElement("dialog");
+		preview.className = "admin-photo-preview";
+		preview.setAttribute("aria-label", "Enlarged photo");
+		preview.innerHTML = `<div class="section-title"><h2>Photo preview</h2><button type="button" aria-label="Close photo preview">×</button></div><img src="${esc(url)}" alt="Enlarged photo">`;
+		preview.querySelector("button").onclick = () => preview.close();
+		preview.addEventListener("close", () => preview.remove(), {once: true});
+		root.append(preview);
+		preview.showModal();
+	});
 	function modal(title, body) {
 		const d = root.querySelector("#admin-dialog");
 		d.routeCleanup?.();
@@ -1284,6 +1306,7 @@
 	}
 	function renderDetail(data, depth = 0) {
 		if (data == null || data === "") return '<span class="hint">—</span>';
+		if (typeof data === "string" && /^\/(?:private\/)?files\/[^?#]+\.(?:jpe?g|png|webp|gif)$/i.test(data)) return photoThumbnail(data);
 		if (typeof data === "string" && /^[\[{]/.test(data) && depth < 3) {
 			try {
 				return renderDetail(JSON.parse(data), depth + 1);
@@ -1321,7 +1344,7 @@
 										key.endsWith("_available") ||
 										isDuration(key) ||
 										isDateField(key) ||
-										key === "no_visit_duty"
+										(key === "no_visit_duty" || key === "route_status")
 											? value(key, row?.[key])
 											: depth < 3
 												? renderDetail(row?.[key], depth + 1)
@@ -1358,7 +1381,7 @@
 							key.endsWith("_available") ||
 							isDuration(key) ||
 							isDateField(key) ||
-							key === "no_visit_duty"
+							(key === "no_visit_duty" || key === "route_status")
 								? value(key, val)
 								: depth < 3
 									? renderDetail(val, depth + 1)
@@ -1909,6 +1932,35 @@
 		}
 		const r = data.record;
 		const dataset = r.doctype === "DSR Duty Session" ? "duties" : kind;
+		const dutySummaryFields = new Set([
+			"account", "dsr", "work_date", "status", "vehicle_number", "fuel_type",
+			"start_location", "started_at", "ended_at", "opening_balance", "closing_balance",
+			"total_km", "distance_source", "route_status", "fuel_rate", "fuel_reimbursement",
+			"odometer_start", "odometer_end", "odometer_distance",
+			"odometer_start_photo", "odometer_end_photo", "no_visit_duty", "duty_off_reason",
+		]);
+		const dutySummary = Object.fromEntries(Object.entries(r).filter(([key, value]) =>
+			dutySummaryFields.has(key) && value !== null && value !== undefined && value !== ""
+		));
+		const visitSummaryFields = new Set([
+			"account", "customer", "visit_number", "status", "arrived_at", "departed_at",
+			"travel_distance_km", "travel_duration_seconds", "activity_duration_minutes",
+			"travel_verification", "outstanding_reviewed", "photo_exception", "remarks",
+			"reward_order_amount", "reward_points",
+		]);
+		const visitSummary = Object.fromEntries(Object.entries(r).filter(([key, value]) =>
+			visitSummaryFields.has(key) && value !== null && value !== undefined && value !== ""
+		));
+		const startingGPS = (data.start_gps || []).find(point =>
+			Number.isFinite(point.latitude) && Number.isFinite(point.longitude) &&
+			Math.abs(point.latitude) <= 90 && Math.abs(point.longitude) <= 180 &&
+			!(point.latitude === 0 && point.longitude === 0)
+		);
+		if (dataset === "duties") {
+			dutySummary.start_location = startingGPS
+				? `${startingGPS.latitude.toFixed(6)}, ${startingGPS.longitude.toFixed(6)} · Accuracy ±${Math.round(startingGPS.accuracy || 0)} m · Recorded ${date(startingGPS.captured_at)}`
+				: "Starting GPS location was not recorded.";
+		}
 		const d = modal(
 			title(kind) + " · " + name,
 			`${dataset === "duties" && window.SmartDSRRoute ? window.SmartDSRRoute.markup() : ""}${
@@ -1938,7 +1990,7 @@
 						(key === "record" ? "<div data-record-details>" : "") +
 						linkedDetail(
 							title(key),
-							value,
+							key === "record" && dataset === "duties" ? dutySummary : key === "record" && dataset === "visits" ? visitSummary : value,
 							{
 								visits: "visits",
 								collections: "collections",
@@ -2013,8 +2065,31 @@
 				);
 		}
 		bindLinkedDetails(d);
+		if (dataset === "duties" && startingGPS) {
+			const locationField = d.querySelector('[data-record-details] [data-detail-field="start_location"] dd');
+			if (locationField) {
+				const link = document.createElement("a");
+				link.href = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${startingGPS.latitude},${startingGPS.longitude}`)}`;
+				link.target = "_blank";
+				link.rel = "noopener noreferrer";
+				link.textContent = "View starting location on Google Maps";
+				locationField.append(document.createElement("br"), link);
+			}
+		}
 		if (dataset === "duties" && window.SmartDSRRoute)
-			window.SmartDSRRoute.mount(d, () => api("duty_route", { duty: r.name }));
+			window.SmartDSRRoute.mount(d, () => api("duty_route", { duty: r.name }), (route) => {
+				for (const key of ["total_km", "distance_source", "route_status"]) {
+					const value = d.querySelector(`[data-record-details] [data-detail-field="${key}"] dd`);
+					if (value) value.textContent = route[key] == null ? "—" : key === "total_km" ? Number(route[key]).toFixed(2) : route[key] === "awaiting_google" ? "Google setup pending" : route[key];
+				}
+				const rows = root.querySelectorAll(".duty-records-table tbody tr");
+				for (const row of rows) {
+					const button = row.querySelector('[data-dataset="duties"][data-name]');
+					if (button?.dataset.name !== r.name) continue;
+					const cell = row.querySelector(".duty-numeric");
+					if (cell) cell.textContent = route.total_km == null ? "—" : Number(route.total_km).toLocaleString("en-IN", { maximumFractionDigits: 2 });
+				}
+			});
 	}
 	function vehicleSelector(account, current, vehicles = []) {
 		const box = document.createElement("div");

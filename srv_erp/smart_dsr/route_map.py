@@ -102,3 +102,119 @@ def route_segments(points, max_gap=300, max_speed=160, max_accuracy=50):
 				}
 			)
 	return segments, gaps
+
+
+def route_distance_summary(doc=None):
+	"""A closed duty exposes the same distance used for its fuel settlement."""
+	if doc and doc.get("fuel_calculated_at"):
+		return {
+			"total_km": doc.get("fuel_distance_km"),
+			"route_status": "ready",
+			"distance_source": doc.get("fuel_distance_source"),
+		}
+	if doc and doc.get("status") == "Active" and doc.get("route_live_calculated_at"):
+		return {
+			"total_km": doc.get("route_live_km"),
+			"route_status": "ready",
+			"distance_source": "Google road estimate",
+			"route_calculated_at": doc.get("route_live_calculated_at"),
+			"route_calculated_through": doc.get("route_live_through"),
+		}
+	if doc and doc.get("status") == "Active":
+		return {
+			"total_km": 0.0,
+			"route_status": "pending",
+			"distance_source": "Awaiting Google road calculation",
+		}
+	return {
+		"total_km": None,
+		"route_status": "awaiting_google",
+		"distance_source": None,
+	}
+
+
+def duty_route_data(doc):
+	"""Shared payload; callers must authorize the duty before entering this function."""
+	import frappe
+	from frappe.utils import cint, flt, now_datetime
+
+	from . import api
+
+	point_filters = {
+		"duty": doc.name,
+		"account": doc.account,
+		"captured_at": ["between", [doc.started_at, doc.ended_at or now_datetime()]],
+	}
+	points = frappe.get_all(
+		"DSR GPS Point",
+		filters=point_filters,
+		fields=[
+			"name",
+			"latitude",
+			"longitude",
+			"accuracy",
+			"captured_at",
+			"verified",
+			"rejection_reason",
+			"distance_km",
+		],
+		order_by="captured_at asc, name asc",
+		limit_page_length=0,
+	)
+
+	configuration = api.settings()
+	segments, gaps = route_segments(
+		points,
+		cint(configuration.max_gap_seconds),
+		flt(configuration.max_speed_kmh),
+		flt(configuration.max_accuracy_m),
+	)
+	visits = frappe.get_all(
+		"DSR Dealer Activity",
+		filters={"duty": doc.name, "account": doc.account, "status": ["!=", "Deleted"]},
+		fields=[
+			"name",
+			"customer",
+			"latitude",
+			"longitude",
+			"accuracy",
+			"arrived_at",
+			"departed_at",
+			"status",
+		],
+		order_by="arrived_at asc",
+		limit_page_length=0,
+	)
+	from .google_config import ROUTE_UPDATE_INTERVAL_MINUTES, browser_api_key
+	from .google_routes import calculate
+
+	map_key = browser_api_key()
+	google_result = (
+		calculate(points, flt(configuration.max_speed_kmh))
+		if map_key
+		else {
+			**route_distance_summary(),
+			"segments": [],
+			"route_message": "Save both Google API keys in DSR Settings.",
+		}
+	)
+	if doc.get("fuel_calculated_at") and doc.status != "Active":
+		google_result.update(route_distance_summary(doc))
+	return api.public_dates(
+		{
+			"duty": doc.name,
+			"status": doc.status,
+			"account": doc.account,
+			"vehicle_number": doc.vehicle_number,
+			"points": points,
+			"segments": segments,
+			"gaps": gaps,
+			"visits": visits,
+			"verified_km": doc.verified_km,
+			"estimated_km": doc.get("estimated_km"),
+			**google_result,
+			"maps_browser_key": map_key,
+			"update_interval_seconds": ROUTE_UPDATE_INTERVAL_MINUTES * 60,
+			"last_sync": doc.last_sync,
+		}
+	)
