@@ -296,6 +296,7 @@ doc_events = {
 		"before_validate": "srv_erp.selling.sales_order_item_approval.normalize_sales_order_workflow_state",
 		"validate": [
 			"srv_erp.selling.sales_order_item_approval.validate_sales_order_item_history",
+			"srv_erp.selling.sales_order_item_approval.validate_customer_approved_order_count",
 			"srv_erp.smart_dsr.api.protect_order_visit",
 			"srv_erp.selling.sales_order_discount.validate_sales_order_discounts",
 			"srv_erp.selling.sales_order_uom.validate_sales_order_uom",
@@ -303,6 +304,7 @@ doc_events = {
 		],
 		"before_submit": [
 			"srv_erp.selling.sales_order_item_approval.validate_sales_order_brand_approval",
+			"srv_erp.selling.sales_order_item_approval.validate_customer_approved_order_limit",
 			"srv_erp.selling.sales_order_item_approval.validate_sales_order_item_approval_submission",
 		],
 	},

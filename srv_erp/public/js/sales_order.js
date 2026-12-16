@@ -464,6 +464,17 @@ function schedule_current_stock_refresh(frm) {
 	frm.__srv_current_stock_timer = setTimeout(() => refresh_current_stock(frm), 250);
 }
 
+function has_sales_order_items(frm) {
+	return Boolean((frm?.doc?.items || []).some((row) => Boolean(row.item_code)));
+}
+
+function toggle_sales_order_brand_filter_lock(frm) {
+	if (!frm?.doc || typeof frm.set_df_property !== "function") {
+		return;
+	}
+	frm.set_df_property(sales_order_brand_field, "read_only", has_sales_order_items(frm) ? 1 : 0);
+}
+
 function setup_sales_order_brand_filter(frm) {
 	// Submitted orders use a separate grid in ERPNext's Update Items dialog.
 	$(document)
@@ -908,14 +919,157 @@ function user_cannot_self_approve(frm) {
 	return frm.doc.owner === frappe.session.user && frappe.session.user !== "Administrator";
 }
 
-function refresh_sales_order_item_approval_indicator(frm) {
-	// Draft preparation and autosaves stay quiet. Show approval guidance once
-	// the user has explicitly sent the saved order for review.
-	if (!frm.doc.custom_order_sent_for_review) 
+const customer_approved_order_count_field = "custom_customer_approved_order_count";
+
+function get_customer_approved_order_state(frm) {
+	const cached = frm.__srv_customer_approved_status;
+	if (cached && cached.customer === frm.doc.customer) {
+		return cached;
+	}
+	return {
+		customer: frm.doc.customer,
+		count: cint(frm.doc[customer_approved_order_count_field]),
+		orders: [],
+	};
+}
+
+function build_approved_order_links_html(orders) {
+	if (!Array.isArray(orders) || !orders.length) {
+		return "";
+	}
+	return orders
+		.map((order) => {
+			const name = frappe.utils.escape_html(order.name);
+			const href = `/app/sales-order/${encodeURIComponent(order.name)}`;
+			return `<a class="btn btn-xs btn-default ml-2" href="${href}">${name}</a>`;
+		})
+		.join("");
+}
+
+function render_customer_approved_order_alert(frm, { toast = false } = {}) {
+	if (!frm?.doc || frm.doc.docstatus !== 0 || !frm.doc.customer) {
+		return false;
+	}
+
+	const state = get_customer_approved_order_state(frm);
+	const count = cint(state.count);
+	if (count <= 0) {
+		return false;
+	}
+
+	const is_admin = frappe?.session?.user === "Administrator";
+	const customer_name = frappe.utils.escape_html(frm.doc.customer_name || frm.doc.customer);
+	const links_html = build_approved_order_links_html(state.orders);
+	let message;
+	let color;
+
+	if (count >= 2) {
+		message = __(
+			"Cannot create more than 2 approved Sales Orders for {0}.",
+			[customer_name]
+		);
+		color = "red";
+	} else if (is_admin) {
+		message = __("Already Approved order exist for {0}", [customer_name]);
+		color = "orange";
+	} else {
+		message = __("Cannot create more than one order for customer. Admin must approve the order");
+		color = "orange";
+	}
+
+	const full_html = `${message}${links_html ? ` ${links_html}` : ""}`;
+	frm.dashboard?.set_headline_alert?.(full_html, color, true);
+	frm.__srv_customer_approved_headline_shown = true;
+
+	const alert_key = `${frm.doc.customer}:${count}`;
+	if (toast && frm.__srv_alerted_approved_customer !== alert_key) {
+		frm.__srv_alerted_approved_customer = alert_key;
+		frappe.show_alert?.({ message: full_html, indicator: color }, 8);
+	}
+
+	return true;
+}
+
+async function refresh_customer_approved_order_status(frm, { toast = false } = {}) {
+	if (!frm?.doc || frm.doc.docstatus !== 0) {
 		return;
+	}
+
+	const customer = frm.doc.customer;
+	const request_id = (frm.__srv_customer_approved_req_id =
+		(frm.__srv_customer_approved_req_id || 0) + 1);
+
+	if (!customer) {
+		frm.__srv_customer_approved_status = null;
+		frm.__srv_alerted_approved_customer = null;
+		frm.doc[customer_approved_order_count_field] = 0;
+		if (frm.__srv_customer_approved_headline_shown) {
+			frm.dashboard?.clear_headline?.();
+			frm.__srv_customer_approved_headline_shown = false;
+		}
+		refresh_sales_order_item_approval_indicator(frm);
+		return;
+	}
+
+	let response;
+	try {
+		response = await frappe.call({
+			method: "srv_erp.selling.sales_order_item_approval.get_customer_approved_order_status",
+			args: {
+				customer,
+				order_name: frm.is_new() ? null : frm.doc.name,
+			},
+		});
+	} catch (_) {
+		return;
+	}
+
+	if (
+		request_id !== frm.__srv_customer_approved_req_id ||
+		frm.doc.docstatus !== 0 ||
+		frm.doc.customer !== customer
+	) {
+		return;
+	}
+
+	const payload = response?.message || { count: 0, orders: [] };
+	const count = cint(payload.count);
+	frm.__srv_customer_approved_status = {
+		customer,
+		count,
+		orders: Array.isArray(payload.orders) ? payload.orders : [],
+	};
+	frm.doc[customer_approved_order_count_field] = count;
+
+	if (Number(frm.doc.custom_order_sent_for_review) === 1) {
+		frm.states?.refresh?.();
+	}
+
+	if (count > 0) {
+		const is_first_for_pair =
+			frm.__srv_alerted_approved_customer !== `${customer}:${count}`;
+		render_customer_approved_order_alert(frm, { toast: toast || is_first_for_pair });
+		return;
+	}
+
+	if (frm.__srv_customer_approved_headline_shown) {
+		frm.dashboard?.clear_headline?.();
+		frm.__srv_customer_approved_headline_shown = false;
+	}
+	refresh_sales_order_item_approval_indicator(frm);
+}
+
+function refresh_sales_order_item_approval_indicator(frm) {
 	if (frm.doc.docstatus !== 0) {
 		return;
 	}
+	if (render_customer_approved_order_alert(frm)) {
+		return;
+	}
+	// Draft preparation and autosaves stay quiet. Show approval guidance once
+	// the user has explicitly sent the saved order for review.
+	if (!frm.doc.custom_order_sent_for_review)
+		return;
 
 	const items = get_items_requiring_approval(frm);
 	const required = items.length > 0;
@@ -1018,6 +1172,7 @@ frappe.ui.form.on("Sales Order", {
 		frm.__srv_hide_fully_delivered_items = false;
 		setup_delivery_item_filter(frm);
 		setup_sales_order_brand_filter(frm);
+		toggle_sales_order_brand_filter_lock(frm);
 	},
 	onload_post_render(frm) {
 		// Run after the legacy selling controller has installed its default queries.
@@ -1031,14 +1186,21 @@ frappe.ui.form.on("Sales Order", {
 		refresh_current_stock(frm);
 		setup_delivery_item_filter(frm);
 		setup_sales_order_brand_filter(frm);
+		toggle_sales_order_brand_filter_lock(frm);
 		refresh_sales_order_items_grid(frm);
 		add_delivery_item_filter_button(frm);
 		setup_order_discount_input_commit(frm);
 		hide_standard_sales_order_totals(frm);
 		render_order_discount_breakdown(frm);
+		void refresh_customer_approved_order_status(frm);
 	},
 	srv_order_review_ready(frm) {
 		refresh_sales_order_item_approval_indicator(frm);
+		void refresh_customer_approved_order_status(frm, { toast: true });
+	},
+
+	customer(frm) {
+		void refresh_customer_approved_order_status(frm, { toast: true });
 	},
 
 	async brand_filter(frm) {
@@ -1085,10 +1247,13 @@ frappe.ui.form.on("Sales Order Discount Detail", {
 frappe.ui.form.on("Sales Order Item", {
 	items_add(frm, cdt, cdn) {
 		refresh_pending_qty(frm, cdt, cdn);
+		toggle_sales_order_brand_filter_lock(frm);
 	},
 
 	async item_code(frm, cdt, cdn) {
+		toggle_sales_order_brand_filter_lock(frm);
 		await validate_item_varient_brand(frm, cdt, cdn);
+		toggle_sales_order_brand_filter_lock(frm);
 		set_item_attribute_defaults(frm, cdt, cdn);
 		frappe.after_ajax(() => {
 			apply_sales_order_uom(frm, cdt, cdn);
@@ -1158,7 +1323,11 @@ frappe.ui.form.on("Sales Order Item", {
 	},
 
 	items_remove(frm) {
-		setTimeout(() => render_order_discount_breakdown(frm), 0);
+		toggle_sales_order_brand_filter_lock(frm);
+		setTimeout(() => {
+			toggle_sales_order_brand_filter_lock(frm);
+			render_order_discount_breakdown(frm);
+		}, 0);
 	},
 
 	delivered_qty: refresh_pending_qty,

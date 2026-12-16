@@ -25,6 +25,9 @@ APPROVED_FIELD = "custom_sales_order_item_approved"
 APPROVAL_REQUIRED_FIELD = "custom_items_require_approval"
 # Display-only HTML pill on the parent, derived from the child rows on every save.
 APPROVAL_SUMMARY_FIELD = "custom_item_approval_summary"
+# Derived count of open Approved Sales Orders for the customer.
+CUSTOMER_APPROVED_ORDER_COUNT_FIELD = "custom_customer_approved_order_count"
+MAX_APPROVED_ORDERS_PER_CUSTOMER = 2
 
 SALES_ORDER_ITEM = "Sales Order Item"
 
@@ -51,6 +54,116 @@ def validate_sales_order_brand_approval(doc, method=None):
 			_("Sales Orders for brands other than SRV require approval by Administrator."),
 			frappe.PermissionError,
 		)
+
+
+def get_customer_approved_orders(customer: str | None, exclude_order: str | None = None) -> list[dict]:
+	"""Return open Approved Sales Orders for `customer` (excluding Closed, Complete, Cancelled, Pending)."""
+	if not customer:
+		return []
+
+	params: dict = {"customer": customer}
+	exclude_clause = ""
+	if exclude_order:
+		exclude_clause = "AND name != %(exclude_order)s"
+		params["exclude_order"] = exclude_order
+
+	workflow_clause = ""
+	if frappe.db.has_column(SALES_ORDER, WORKFLOW_STATE_FIELD):
+		workflow_clause = f"AND IFNULL({WORKFLOW_STATE_FIELD}, '') IN ('', %(approved_state)s)"
+		params["approved_state"] = STATE_APPROVED
+
+	return frappe.db.sql(
+		f"""
+		SELECT name, transaction_date, grand_total, status, delivery_status
+		FROM `tabSales Order`
+		WHERE customer = %(customer)s
+			AND docstatus = 1
+			AND IFNULL(status, '') NOT IN ('Closed', 'Cancelled', 'Completed')
+			AND IFNULL(delivery_status, '') != 'Fully Delivered'
+			{workflow_clause}
+			{exclude_clause}
+		ORDER BY transaction_date DESC, creation DESC
+		""",
+		params,
+		as_dict=True,
+	)
+
+
+def validate_customer_approved_order_count(doc, method=None):
+	"""Keep the derived open Approved order count current on draft saves."""
+	if cint(doc.get("docstatus")) != 0:
+		return
+
+	existing = get_customer_approved_orders(doc.get("customer"), exclude_order=doc.get("name"))
+	doc.set(CUSTOMER_APPROVED_ORDER_COUNT_FIELD, len(existing))
+
+
+def validate_customer_approved_order_limit(doc, method=None):
+	"""Enforce customer-level open Approved Sales Order limits on submission."""
+	existing = get_customer_approved_orders(doc.get("customer"), exclude_order=doc.get("name"))
+	count = len(existing)
+	doc.set(CUSTOMER_APPROVED_ORDER_COUNT_FIELD, count)
+
+	if count >= MAX_APPROVED_ORDERS_PER_CUSTOMER:
+		order_list = ", ".join(row["name"] for row in existing[:5])
+		frappe.throw(
+			_(
+				"Cannot create more than 2 approved Sales Orders for {0}. Existing approved order(s): {1}."
+			).format(frappe.bold(doc.get("customer")), order_list),
+			frappe.ValidationError,
+		)
+
+	if count >= 1 and frappe.session.user != "Administrator":
+		frappe.throw(
+			_("Cannot create more than one order for customer. Admin must approve the order"),
+			frappe.PermissionError,
+		)
+
+
+@frappe.whitelist()
+def get_customer_approved_order_status(
+	customer: str | None = None, order_name: str | None = None
+) -> dict:
+	"""Return live open Approved order count and accessible links for a customer."""
+	if frappe.session.user == "Guest" or not frappe.has_permission(SALES_ORDER, "read"):
+		frappe.throw(_("Not permitted"), frappe.PermissionError)
+
+	existing = get_customer_approved_orders(customer, exclude_order=order_name)
+	count = len(existing)
+
+	if (
+		order_name
+		and frappe.db.exists(SALES_ORDER, order_name)
+		and cint(frappe.db.get_value(SALES_ORDER, order_name, "docstatus")) == 0
+		and frappe.db.has_column(SALES_ORDER, CUSTOMER_APPROVED_ORDER_COUNT_FIELD)
+		and cint(frappe.db.get_value(SALES_ORDER, order_name, CUSTOMER_APPROVED_ORDER_COUNT_FIELD))
+		!= count
+	):
+		frappe.db.set_value(
+			SALES_ORDER,
+			order_name,
+			CUSTOMER_APPROVED_ORDER_COUNT_FIELD,
+			count,
+			update_modified=False,
+		)
+
+	is_admin = frappe.session.user == "Administrator"
+	visible_orders = []
+	for row in existing:
+		if is_admin or frappe.has_permission(SALES_ORDER, "read", doc=row["name"]):
+			visible_orders.append(
+				{
+					"name": row["name"],
+					"transaction_date": cstr(row.get("transaction_date") or ""),
+					"grand_total": row.get("grand_total"),
+				}
+			)
+
+	return {
+		"count": count,
+		"is_admin": is_admin,
+		"orders": visible_orders,
+	}
 
 
 def is_enabled() -> bool:
