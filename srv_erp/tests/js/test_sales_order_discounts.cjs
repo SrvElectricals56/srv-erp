@@ -46,7 +46,9 @@ assert.match(salesOrderScript, /pb-3 mb-3 font-weight-bold/);
 assert.doesNotMatch(salesOrderScript, /__\("Less: Discount"\)/);
 assert.doesNotMatch(salesOrderScript, /__\("Amount After Discount"\)/);
 assert.doesNotMatch(salesOrderScript, /__\("Rounded Total Before Discount"\)/);
-assert.match(salesOrderScript, /"input\.srvOrderDiscount"/);
+assert.doesNotMatch(salesOrderScript, /"input\.srvOrderDiscount"/);
+assert.match(salesOrderScript, /discount_percentage\(frm\)\s*\{\s*return sync_order_discount_table\(frm\);/);
+assert.match(salesOrderScript, /preserve_order_discount_input\(frm, input\)/);
 assert.doesNotMatch(salesOrderScript, /__srv_discount_commit_timer/);
 assert.doesNotMatch(
   salesOrderScript,
@@ -67,6 +69,21 @@ rows.new.__applying_srv_rate_discount = false;
 context.apply_rate_discount({}, "Sales Order Item", "new");
 assert.equal(rows.new.rate, 90, "Recalculation must not compound discounts");
 rows.table = { rate: 200, srv_discount_percentage: 0 };
+const inputRow = { name: "discount-1", discount_percentage: 0 };
+const inputForm = {
+  doc: { srv_discounts: [inputRow] },
+  dirty() {},
+};
+context.preserve_order_discount_input(inputForm, {
+  value: "12.50",
+  closest: () => ({ dataset: { name: "discount-1" } }),
+});
+assert.equal(inputRow.discount_percentage, 12.5, "Keep the typed percentage in the row model");
+context.preserve_order_discount_input(inputForm, {
+  value: "",
+  closest: () => ({ dataset: { name: "discount-1" } }),
+});
+assert.equal(inputRow.discount_percentage, 12.5, "Do not replace a typed value with zero on blank input");
 const tableForm = {
   doc: {
     custom_discount__as_per_list: 0,
@@ -108,10 +125,6 @@ assert.equal(context.validate_order_discount_percentage(0), true);
 assert.equal(context.validate_order_discount_percentage(100), true);
 assert.equal(context.validate_order_discount_percentage(100.01), false);
 assert.equal(context.validate_order_discount_percentage(-0.01), false);
-assert.equal(context.parse_order_discount_percentage("15"), 15);
-assert.equal(context.parse_order_discount_percentage("15.00%"), 15);
-assert.equal(context.parse_order_discount_percentage(""), 0);
-assert.equal(context.parse_order_discount_percentage("not-a-number"), null);
 discountRows.invalid = {
   name: "invalid",
   discount_percentage: 101,

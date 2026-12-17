@@ -530,19 +530,6 @@ function validate_order_discount_percentage(total) {
 	return total >= 0 && total <= 100;
 }
 
-function parse_order_discount_percentage(value) {
-	const normalized = String(value ?? "")
-		.trim()
-		.replace(/%$/, "")
-		.replace(/,/g, "");
-	if (!normalized) {
-		return 0;
-	}
-
-	const percentage = Number(normalized);
-	return Number.isFinite(percentage) ? percentage : null;
-}
-
 function show_order_discount_validation_error(frm) {
 	const now = Date.now();
 	if (now - (frm.__srv_discount_validation_message_at || 0) < 1000) {
@@ -654,55 +641,98 @@ function sync_order_discount_table(frm) {
 	return apply_order_discount_total(frm, total);
 }
 
-function setup_order_discount_input_commit(frm) {
-	const grid = frm.fields_dict[sales_order_discount_table_field]?.grid;
-	const $wrapper = grid?.wrapper;
-	if (!$wrapper?.length) {
+function preserve_order_discount_input(frm, input) {
+	const raw_value = input.value.trim().replace(/%$/, "").replace(/,/g, "");
+	if (!raw_value || !Number.isFinite(Number(raw_value))) {
 		return;
 	}
 
-	$wrapper
-		.off(".srvOrderDiscount")
-		.on(
-			"input.srvOrderDiscount",
-			`[data-fieldname="${sales_order_discount_percentage_field}"] input`,
-			(event) => {
-				const $input = $(event.currentTarget);
-				const row_name = $input.closest(".grid-row").attr("data-name");
-				const row = (frm.doc[sales_order_discount_table_field] || []).find(
-					(item) => item.name === row_name
-				);
-				if (!row) {
-					return;
-				}
+	const row_name = input.closest(".grid-row")?.dataset.name;
+	const row = (frm.doc[sales_order_discount_table_field] || []).find(
+		(discount) => discount.name === row_name
+	);
+	if (!row) {
+		return;
+	}
 
-				const percentage = parse_order_discount_percentage($input.val());
-				if (percentage === null) {
-					return;
-				}
+	row[sales_order_discount_percentage_field] = Number(raw_value);
+	row.__unsaved = 1;
+	frm.dirty();
+}
 
-				row[sales_order_discount_percentage_field] = percentage;
-				row.__unsaved = 1;
-				frm.dirty();
+function format_order_discount_editor(input, row) {
+	const value = row?.[sales_order_discount_percentage_field];
+	if (!Number.isFinite(Number(value)) || value < 0 || value > 100) {
+		return;
+	}
 
-				const total = get_order_discount_percentage(frm);
-				if (!validate_order_discount_percentage(total)) {
-					show_order_discount_validation_error(frm);
-					return;
-				}
+	const control = input.closest(".frappe-control");
+	input.value = `${Number(value).toFixed(2)}%`;
+	input.style.textAlign = "right";
+	control?.classList.remove("has-error");
+}
 
-				if (Object.prototype.hasOwnProperty.call(frm.doc, legacy_order_discount_field)) {
-					frm.doc[legacy_order_discount_field] = total;
-				}
-				if (Object.prototype.hasOwnProperty.call(frm.doc, sales_order_discount_total_field)) {
-					frm.doc[sales_order_discount_total_field] = total;
-				}
-				render_order_discount_breakdown(frm);
+function setup_order_discount_grid_keyboard_navigation(frm) {
+	const grid = frm.fields_dict?.[sales_order_discount_table_field]?.grid;
+	const wrapper = grid?.wrapper?.get?.(0);
+	if (!wrapper || wrapper.__srv_discount_handlers_attached) {
+		return;
+	}
+
+	wrapper.__srv_discount_handlers_attached = true;
+	wrapper.addEventListener("input", (event) => {
+		const input = event.target;
+		if (input.dataset?.fieldname === sales_order_discount_percentage_field) {
+			preserve_order_discount_input(frm, input);
+			const value = Number(input.value.trim().replace(/%$/, "").replace(/,/g, ""));
+			if (Number.isFinite(value) && value >= 0 && value <= 100) {
+				input.closest(".frappe-control")?.classList.remove("has-error");
+				sync_order_discount_table(frm);
 			}
-		)
-		.on("focusin.srvOrderDiscount", `[data-fieldname="${sales_order_discount_percentage_field}"] input`, (event) => {
-			event.currentTarget.style.textAlign = "right";
-		});
+		}
+	});
+	wrapper.addEventListener("focusin", (event) => {
+		const input = event.target;
+		if (input.dataset?.fieldname !== sales_order_discount_percentage_field) {
+			return;
+		}
+
+		input.value = input.value.trim().replace(/%$/, "");
+		input.style.textAlign = "right";
+	});
+	wrapper.addEventListener("focusout", (event) => {
+		const input = event.target;
+		if (input.dataset?.fieldname !== sales_order_discount_percentage_field) {
+			return;
+		}
+
+		const row_name = input.closest(".grid-row")?.dataset.name;
+		const row = (frm.doc[sales_order_discount_table_field] || []).find(
+			(discount) => discount.name === row_name
+		);
+		format_order_discount_editor(input, row);
+	});
+
+	wrapper.addEventListener("keydown", (event) => {
+		if (event.key !== "Tab" || event.shiftKey) {
+			return;
+		}
+
+		const input = event.target;
+		if (input.dataset?.fieldname !== sales_order_discount_percentage_field) {
+			return;
+		}
+
+		const row = input.closest(".grid-row");
+		const description = row?.querySelector('[data-fieldname="description"] textarea');
+		if (!description) {
+			return;
+		}
+
+		event.preventDefault();
+		event.stopPropagation();
+		description.focus();
+	}, true);
 }
 
 function is_sales_order_closed(frm) {
@@ -888,6 +918,7 @@ frappe.ui.form.on("Sales Order", {
 		frappe.after_ajax(() => setup_sales_order_brand_filter(frm));
 	},
 	refresh(frm) {
+		setup_order_discount_grid_keyboard_navigation(frm);
 		setup_sales_order_productivity_actions(frm);
 		refresh_closed_sales_order_indicator(frm);
 		refresh_sales_order_item_approval_indicator(frm);
@@ -897,7 +928,6 @@ frappe.ui.form.on("Sales Order", {
 		setup_sales_order_brand_filter(frm);
 		refresh_sales_order_items_grid(frm);
 		add_delivery_item_filter_button(frm);
-		setup_order_discount_input_commit(frm);
 		hide_standard_sales_order_totals(frm);
 		render_order_discount_breakdown(frm);
 	},
@@ -924,8 +954,8 @@ frappe.ui.form.on("Sales Order", {
 });
 
 frappe.ui.form.on("Sales Order Discount Detail", {
-	discount_percentage(frm, cdt, cdn) {
-		return sync_order_discount_table(frm, cdt, cdn);
+	discount_percentage(frm) {
+		return sync_order_discount_table(frm);
 	},
 	srv_discounts_add(frm, cdt, cdn) {
 		return sync_order_discount_table(frm, cdt, cdn);
