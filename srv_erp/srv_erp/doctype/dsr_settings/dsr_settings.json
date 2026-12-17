@@ -30,7 +30,10 @@
   "bank_account",
   "retention_days",
   "retention_policy",
-  "automatic_meal_expenses_from"
+  "automatic_meal_expenses_from",
+  "google_maps_section",
+  "google_maps_browser_key",
+  "google_routes_server_key"
  ],
  "fields": [
   {
@@ -184,6 +187,25 @@
    "fieldtype": "Date",
    "read_only": 1,
    "description": "From this date, scheduled meal expenses replace new break-based meal allowances."
+  },
+  {
+   "fieldname": "google_maps_section",
+   "label": "Google Maps Setup",
+   "fieldtype": "Section Break"
+  },
+  {
+   "fieldname": "google_maps_browser_key",
+   "label": "Google Maps Browser API Key",
+   "fieldtype": "Password",
+   "print_hide": 1,
+   "description": "Use the website-restricted key for Maps JavaScript API."
+  },
+  {
+   "fieldname": "google_routes_server_key",
+   "label": "Google Routes Backend API Key",
+   "fieldtype": "Password",
+   "print_hide": 1,
+   "description": "Use the separate Routes API key. This credential is for server-side requests only."
   }
  ],
  "permissions": [

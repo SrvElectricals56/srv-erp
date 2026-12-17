@@ -370,6 +370,7 @@ scheduler_events = {
 			"srv_erp.smart_dsr.api.check_night_tracking",
 		],
 		"* * * * *": ["srv_erp.smart_dsr.meal_expenses.post_scheduled_meals"],
+		"*/12 * * * *": ["srv_erp.smart_dsr.background_routes.refresh_active_routes"],
 	},
 }
 

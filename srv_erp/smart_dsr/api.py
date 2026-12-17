@@ -188,7 +188,10 @@ def cash_movements(doc, as_of=None, lock=False):
 		"DSR Expense Record", filters={"duty": doc.name}, fields=["name", "category"], limit_page_length=0
 	)
 	manual_expenses = {
-		row.name for row in expenses if row.category not in ("Breakfast", "Lunch", "Dinner", "Night Stay")
+		row.name
+		for row in expenses
+		if row.category not in ("Breakfast", "Lunch", "Dinner", "Night Stay")
+		and not (row.category == "Fuel Reimbursement" and row.name == doc.get("fuel_expense"))
 	}
 	manual_ledger = {
 		row.name
@@ -267,6 +270,13 @@ def bootstrap():
 			"closing_balance",
 			"verified_km",
 			"fuel_rate",
+			"fuel_distance_km",
+			"fuel_distance_source",
+			"fuel_calculated_at",
+			"fuel_expense",
+			"route_live_km",
+			"route_live_calculated_at",
+			"route_live_through",
 			"started_at",
 		],
 		order_by="work_date desc, creation desc",
@@ -630,6 +640,7 @@ def duty_on(
 		opening_balance=opening,
 		closing_balance=opening,
 		fuel_rate=s.get(fuel_type.lower() + "_rate"),
+		fuel_distance_source="Google road estimate",
 		gps_status="Tracking",
 		last_sync=now_datetime(),
 	)
@@ -715,6 +726,11 @@ def gps_batch(duty, points):
 	max_gap = cint(s.max_gap_seconds)
 	received_at = now_datetime()
 	fresh_since = received_at - timedelta(seconds=max_gap)
+	recovered_gap = bool(
+		doc.status == "Active"
+		and doc.last_sync
+		and (received_at - get_datetime(doc.last_sync)).total_seconds() >= 12 * 60
+	)
 	awaiting_recovery = doc.gps_status == "Interrupted"
 	if awaiting_recovery and doc.gps_interrupted_at:
 		fresh_since = max(fresh_since, get_datetime(doc.gps_interrupted_at))
@@ -832,7 +848,21 @@ def gps_batch(duty, points):
 		4,
 	)
 	save(doc)
+	route_due = (
+		not doc.get("route_update_attempted_at")
+		or (received_at - get_datetime(doc.route_update_attempted_at)).total_seconds() >= 12 * 60
+	)
+	if accepted and doc.status == "Active" and (recovered_gap or route_due):
+		frappe.enqueue(
+			"srv_erp.smart_dsr.background_routes.refresh_duty",
+			name=doc.name,
+			force=recovered_gap,
+			enqueue_after_commit=True,
+		)
+	from .route_map import route_distance_summary
+
 	return {
+		**route_distance_summary(doc),
 		"accepted": accepted,
 		"verified_km": doc.verified_km,
 		"estimated_km": doc.estimated_km,
@@ -1548,6 +1578,8 @@ def record_expense(
 	duty, category, value, paid_from_cash, request_key, remarks="", receipt=None, receipt_file=None
 ):
 	doc = active(duty)
+	if isinstance(request_key, str) and request_key.startswith("duty-off-fuel:"):
+		frappe.throw("This request identifier is reserved for automatic fuel settlement.")
 	if category not in ("Fuel (CNG/Petrol/Diesel)", "Other Expense"):
 		frappe.throw("Select Fuel (CNG/Petrol/Diesel) or Other Expense.")
 	if category in ("Breakfast", "Lunch", "Dinner", "Night Stay") or (
@@ -1633,6 +1665,8 @@ def record_expense_document(
 	doc, category, value, paid_from_cash, request_key, remarks="", receipt=None, receipt_owner=None
 ):
 	duty = doc.name
+	if isinstance(request_key, str) and request_key.startswith("duty-off-fuel:"):
+		frappe.throw("This request identifier is reserved for automatic fuel settlement.")
 	if doc.status == "Finalized" or doc.get("no_visit_duty"):
 		frappe.throw("Finalized or no-visit DSR expenses are immutable.")
 	prior = repeated("DSR Expense Record", request_key, doc.account)
@@ -1650,20 +1684,7 @@ def record_expense_document(
 		frappe.throw("Invalid expense category.")
 	value = amount(value)
 	if category == "Fuel Reimbursement":
-		if not cint(paid_from_cash):
-			frappe.throw(
-				"Fuel entitlement is already calculated. Record a fuel disbursement only when it actually uses tracked cash."
-			)
-		disbursed = sum(
-			flt(row[0])
-			for row in frappe.db.sql(
-				"select amount from `tabDSR Expense Record` where duty=%s and category='Fuel Reimbursement' and coalesce(posting_status,'Recorded') != 'Reversed' for update",
-				duty,
-			)
-		)
-		eligible = money(fuel_entitlement(doc))
-		if money(disbursed + value) > eligible:
-			frappe.throw("Fuel cash disbursements cannot exceed the verified GPS reimbursement entitlement.")
+		frappe.throw("Fuel reimbursement is recorded automatically at Duty OFF.")
 
 	if receipt:
 		file = frappe.get_doc("File", {"file_url": receipt})
@@ -1876,11 +1897,18 @@ def duty_off(duty, gps=None, odometer_end=None, odometer_photo=None, duty_off_re
 	doc.ended_at, doc.status, doc.gps_status = now_datetime(), "Closed", "Stopped"
 	recalculate(doc)
 	save(doc)
+	from .fuel_expenses import sync_report
+
+	sync_report(doc)
 	event(doc, "Duty OFF", "Duty ended; cash and eligible reimbursements recalculated.")
 	return summary(duty)
 
 
 def recalculate(doc):
+	if doc.status == "Closed" and not doc.get("no_visit_duty"):
+		from .fuel_expenses import settle
+
+		settle(doc)
 	doc.verified_km = flt(
 		frappe.db.sql(
 			"select coalesce(sum(distance_km),0) from `tabDSR GPS Point` where duty=%s for update", doc.name
@@ -2027,7 +2055,14 @@ def closed_gap_seconds(duty):
 
 
 def fuel_entitlement(doc):
-	return 0.0 if doc.get("no_visit_duty") else float(money(flt(doc.verified_km) * flt(doc.fuel_rate)))
+	if doc.get("no_visit_duty"):
+		return 0.0
+	if doc.get("fuel_distance_source") or doc.get("fuel_calculated_at"):
+		return float(money(flt(doc.get("fuel_distance_km")) * flt(doc.fuel_rate)))
+	if doc.get("status") == "Active":
+		return 0.0
+	# Preserve historical duties; new duties are explicitly marked for Google settlement.
+	return float(money(flt(doc.verified_km) * flt(doc.fuel_rate)))
 
 
 def duty_seconds(doc):
@@ -2035,6 +2070,13 @@ def duty_seconds(doc):
 		return 0
 	end = get_datetime(doc.ended_at) if doc.ended_at else now_datetime()
 	return max(0, (end - get_datetime(doc.started_at)).total_seconds() - closed_gap_seconds(doc.name))
+
+
+@frappe.whitelist()
+def duty_route(duty):
+	from .route_map import duty_route_data
+
+	return duty_route_data(duty_doc(duty))
 
 
 @frappe.whitelist()
@@ -2133,6 +2175,9 @@ def summary(duty):
 		flt(r.amount) for r in expenses if r.paid_from_cash and r.posting_status != "Reversed"
 	)
 	duty_values = doc.as_dict()
+	from .route_map import route_distance_summary
+
+	duty_values.update(route_distance_summary(doc))
 	from .night_stay import state as night_stay_state
 
 	return public_dates(
@@ -2204,6 +2249,13 @@ def reports(period="Daily", date=None):
 			"opening_balance",
 			"closing_balance",
 			"fuel_rate",
+			"fuel_distance_km",
+			"fuel_distance_source",
+			"fuel_calculated_at",
+			"fuel_expense",
+			"route_live_km",
+			"route_live_calculated_at",
+			"route_live_through",
 			"no_visit_duty",
 			"duty_off_reason",
 		],
@@ -2673,8 +2725,6 @@ def browser_photo_location(activity, photo, gps):
 	):
 		frappe.throw("Photo does not belong to this visit.", frappe.PermissionError)
 	if evidence.capture_source == "Browser camera pending location":
-		if (now_datetime() - get_datetime(evidence.received_at)).total_seconds() > 120:
-			frappe.throw("Photo location session expired. Retake the shop photo.")
 		point = location(gps)
 		evidence.update(point)
 		evidence.capture_source = "Browser camera"

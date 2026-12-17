@@ -254,6 +254,8 @@ class TestAdminPendingDuty(unittest.TestCase):
 			for obj, key, replacement in [
 				(admin, "frappe", api_frappe),
 				(admin, "require_admin", Mock()),
+				# This regression exercises resolution-based closure, not the override shortcut.
+				(admin, "can_override_duty", Mock(return_value=False)),
 				(admin, "locked_record", Mock(return_value=self.duty)),
 				(admin, "prior", Mock(return_value=None)),
 				(admin, "now_datetime", Mock(return_value=self.now)),

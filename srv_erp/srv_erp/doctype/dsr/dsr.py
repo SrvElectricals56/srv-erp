@@ -54,7 +54,7 @@ class DSR(Document):
 		fuel_added: DF.Check
 		fuel_quantity: DF.Float
 		lead: DF.Table[DSRLead]
-		km_travelled: DF.Int
+		km_travelled: DF.Float
 		miscellaneous_informations: DF.Text | None
 		partially_paid: DF.Check
 		payment_audited: DF.Check
@@ -174,7 +174,9 @@ class DSR(Document):
 		duty = frappe.get_doc("DSR Duty Session", self.smart_duty)
 		self.opening_balance = duty.opening_balance
 		self.closing_balance = cash_balance(duty)
-		self.km_travelled = duty.verified_km
+		self.km_travelled = (
+			duty.get("fuel_distance_km") if duty.get("fuel_calculated_at") else duty.verified_km
+		)
 		self.amount_for_travel = duty.fuel_reimbursement
 		self.total_amount = (
 			duty.fuel_reimbursement

@@ -430,6 +430,9 @@ def duty_enrich(rows):
 	)
 	for row in rows:
 		doc = frappe.get_doc("DSR Duty Session", row.name)
+		from .route_map import route_distance_summary
+
+		row.update(route_distance_summary(doc))
 		row["salesperson_name"] = names.get(row.account) or row.account
 		row["closing_balance"] = cash_at(doc)
 		row["duty_minutes"] = api.duty_seconds(doc) / 60
@@ -822,7 +825,7 @@ def overview(filters=None):
 	)
 	fuel_reimbursement = flt(
 		frappe.db.sql(
-			"select coalesce(sum(verified_km*fuel_rate),0) from `tabDSR Duty Session` where name in %(duties)s and coalesce(no_visit_duty,0)=0",
+			"select coalesce(sum(case when coalesce(fuel_distance_source,'')!='' then coalesce(fuel_reimbursement,0) when status='Active' then 0 else verified_km*fuel_rate end),0) from `tabDSR Duty Session` where name in %(duties)s and coalesce(no_visit_duty,0)=0",
 			{"duties": tuple(duty_names or ["__none__"])},
 		)[0][0]
 	)
@@ -918,6 +921,10 @@ def details(dataset, name):
 		frappe.throw("This record is outside the Smart DSR control panel scope.", frappe.PermissionError)
 	row = frappe.get_doc(dt, name)
 	result = {"record": row.as_dict()}
+	if dataset == "duties":
+		from .route_map import route_distance_summary
+
+		result["record"].update(route_distance_summary(row))
 	if dataset == "dsrs" and not row.get("smart_dsr") and not row.get("smart_duty"):
 		from .admin_edit import schema
 
@@ -1689,6 +1696,9 @@ def change_duty_status(duty, status, request_key, reason_text=None, resolutions=
 	doc.ended_at, doc.status, doc.gps_status = now_datetime(), "Closed", "Stopped"
 	api.recalculate(doc)
 	api.save(doc)
+	from .fuel_expenses import sync_report
+
+	sync_report(doc)
 	api.event(doc, "Duty OFF", why)
 	return response_audit(
 		audit(
@@ -2024,58 +2034,9 @@ def duty_route(duty):
 	if not frappe.db.exists("DSR Duty Session", where):
 		frappe.throw("This duty is outside the Smart DSR control panel scope.", frappe.PermissionError)
 	doc = frappe.get_doc("DSR Duty Session", duty)
-	point_filters = {
-		"duty": doc.name,
-		"account": doc.account,
-		"captured_at": ["between", [doc.started_at, doc.ended_at or now_datetime()]],
-	}
-	points = frappe.get_all(
-		"DSR GPS Point",
-		filters=point_filters,
-		fields=["name", "latitude", "longitude", "accuracy", "captured_at", "verified", "rejection_reason"],
-		order_by="captured_at asc, name asc",
-		limit_page_length=0,
-	)
-	from .route_map import route_segments
+	from .route_map import duty_route_data
 
-	configuration = api.settings()
-	segments, gaps = route_segments(
-		points,
-		cint(configuration.max_gap_seconds),
-		flt(configuration.max_speed_kmh),
-		flt(configuration.max_accuracy_m),
-	)
-	visits = frappe.get_all(
-		"DSR Dealer Activity",
-		filters={"duty": doc.name, "account": doc.account, "status": ["!=", "Deleted"]},
-		fields=[
-			"name",
-			"customer",
-			"latitude",
-			"longitude",
-			"accuracy",
-			"arrived_at",
-			"departed_at",
-			"status",
-		],
-		order_by="arrived_at asc",
-		limit_page_length=0,
-	)
-	return api.public_dates(
-		{
-			"duty": doc.name,
-			"status": doc.status,
-			"account": doc.account,
-			"vehicle_number": doc.vehicle_number,
-			"points": points,
-			"segments": segments,
-			"gaps": gaps,
-			"visits": visits,
-			"verified_km": doc.verified_km,
-			"estimated_km": doc.get("estimated_km"),
-			"last_sync": doc.last_sync,
-		}
-	)
+	return duty_route_data(doc)
 
 
 @frappe.whitelist(methods=["POST"])

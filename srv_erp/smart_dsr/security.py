@@ -4,14 +4,25 @@ import frappe
 from frappe.model.document import Document
 
 from .access import SALES_ACCESS_ROLES
-from .admin_permissions import is_admin
+from .admin_permissions import is_admin, is_enabled_user
+
+
+def can_manage_settings(user=None):
+	"""Settings writes allow the built-in administrator or the exact Administrator profile."""
+	user = user or frappe.session.user
+	if user == "Administrator":
+		return True
+	return is_enabled_user(user) and frappe.db.get_value("User", user, "role_profile_name") == "Administrator"
 
 
 class SmartDocument(Document):
 	def validate(self):
 		if self.doctype == "DSR Settings":
-			if frappe.session.user != "Administrator":
-				frappe.throw("Only Administrator can change DSR Settings.", frappe.PermissionError)
+			if not can_manage_settings():
+				frappe.throw(
+					"Only Administrator or a User with the Administrator Role Profile can change DSR Settings.",
+					frappe.PermissionError,
+				)
 			for field in (
 				"cng_rate",
 				"diesel_rate",
