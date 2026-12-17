@@ -5,6 +5,7 @@ const path = require('node:path');
 let calls = [];
 let fail = false;
 let loading = 0;
+const messages = [];
 const context = vm.createContext({
   frappe: {
     dom: {
@@ -15,6 +16,7 @@ const context = vm.createContext({
     ui: { form: { on() {} } },
     utils: { scroll_to() {} },
     after_ajax: (callback) => callback(),
+    msgprint: (message) => messages.push(message),
     call: async (args) => { calls.push(args); if (fail) throw new Error('Validation failed'); },
   },
   __: (value) => value,
@@ -81,11 +83,58 @@ async function run() {
   const invalid = form();
   context.start_sales_order_inline_edit(invalid);
   fail = true;
-  await assert.rejects(invalid.save(), /Validation failed/);
+  await invalid.save();
+  assert.equal(messages.length, 1, 'Failed requests must show a useful message without an unhandled rejection');
+  assert.match(messages[0].message, /edits are still available/);
   assert.ok(invalid.__srv_inline_edit, 'Failed save must keep edits available');
   assert.equal(invalid.__srv_inline_edit.saving, false);
   assert.equal(invalid.reloads, 0);
   assert.equal(loading, 0, 'Failed save must clear the loader');
+
+  context.frappe.call = async () => { throw {responseJSON: {_server_messages: '["Validation failed"]'}}; };
+  await invalid.save();
+  assert.equal(messages.length, 1, 'Do not duplicate structured errors already displayed by Frappe');
+
+  context.frappe.call = async () => {
+    throw {status: 500, responseText: '<!doctype html><script>server error</script>'};
+  };
+  await invalid.save();
+  assert.equal(messages.length, 2);
+  assert.ok(!messages[1].message.includes('<'), 'Never render the HTML error response');
+  assert.equal(invalid.doc.items[0].item_code, 'ITEM-1');
+  assert.equal(invalid.__srv_inline_edit.saving, false);
+  assert.equal(loading, 0);
+
+  context.frappe.call = async () => {};
+  await invalid.save();
+  assert.equal(invalid.reloads, 1, 'A failed save must allow a successful retry');
+  assert.equal(invalid.__srv_inline_edit, undefined);
+
+  let completeRequest;
+  let requestCount = 0;
+  context.frappe.call = () => {
+    requestCount++;
+    return new Promise((resolve) => { completeRequest = resolve; });
+  };
+  const doubleSave = form();
+  context.start_sales_order_inline_edit(doubleSave);
+  const firstSave = doubleSave.save();
+  await Promise.resolve();
+  await doubleSave.save();
+  assert.equal(requestCount, 1, 'Repeated Save clicks must not send duplicate requests');
+  completeRequest();
+  await firstSave;
+  assert.equal(doubleSave.reloads, 1);
+  assert.equal(loading, 0);
+
+  context.frappe.call = async () => {};
+  const reloadFailed = form();
+  reloadFailed.reload_doc = async () => { throw new Error('Reload failed'); };
+  context.start_sales_order_inline_edit(reloadFailed);
+  await reloadFailed.save();
+  assert.equal(reloadFailed.__srv_inline_edit, undefined, 'A saved update must leave edit mode');
+  assert.match(messages[2].message, /update was saved/);
+  assert.equal(loading, 0);
 
   let release;
   const slow = form();

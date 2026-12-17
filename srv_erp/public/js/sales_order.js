@@ -492,6 +492,18 @@ async function save_sales_order_inline_edit(frm) {
 		});
 		finish_sales_order_inline_edit(frm);
 		await frm.reload_doc();
+	} catch (error) {
+		// Frappe displays structured server errors itself. HTML responses (for
+		// example a server error page) need a fallback; never render that HTML.
+		if (!error?.responseJSON?._server_messages) {
+			frappe.msgprint({
+				title: __("Sales Order update failed"),
+				indicator: "red",
+				message: frm.__srv_inline_edit
+					? __("Could not save your changes. Your edits are still available. Please try again. If the problem continues, contact your administrator.")
+					: __("The update was saved, but the order could not be reloaded. Please reload the page to see the saved order."),
+			});
+		}
 	} finally {
 		state.saving = false;
 		frappe.dom.unfreeze();
