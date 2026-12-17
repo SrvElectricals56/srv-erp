@@ -29,6 +29,7 @@
 			frm &&
 			window.cur_frm === frm &&
 			frm.doc.docstatus === 0 &&
+			(!frm.is_new() || (frm.doc.items || []).some((row) => row.item_code)) &&
 			(frm.is_new() || frm.is_dirty())
 		);
 	}

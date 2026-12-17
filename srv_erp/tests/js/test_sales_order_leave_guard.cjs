@@ -25,7 +25,7 @@ function create_test_context({ isNew = true, dirty = true, permission = true, re
 	};
 	const frm = {
 		doctype: "Sales Order",
-		doc: { name: "new-test", docstatus: 0, __unsaved: dirty },
+		doc: { name: "new-test", docstatus: 0, __unsaved: dirty, items: [{ item_code: "ITEM-001" }] },
 		is_new: () => isNew,
 		is_dirty: () => !!frm.doc.__unsaved,
 		save: async () => {
@@ -128,6 +128,32 @@ function create_test_context({ isNew = true, dirty = true, permission = true, re
 	};
 }
 const tick = () => new Promise((resolve) => setImmediate(resolve));
+test("New orders without selected items leave and refresh without a prompt", async () => {
+	for (const items of [undefined, [], [{}], [{ item_code: "" }]]) {
+		const context = create_test_context();
+		context.frm.doc.items = items;
+		await context.leave();
+		assert.equal(context.dialogs.length, 0);
+		assert.equal(context.counts().routes, 1);
+		const unexpected_prompt = () => assert.fail("Empty new order must not prompt");
+		context.events.beforeunload({ preventDefault: unexpected_prompt });
+		await context.events.keydown({ key: "F5", preventDefault: unexpected_prompt });
+		await context.frm.reload_doc();
+		assert.equal(context.dialogs.length, 0);
+	}
+});
+
+test("Dirty saved orders still prompt when all items are removed", async () => {
+	const context = create_test_context({ isNew: false });
+	context.frm.doc.items = [];
+	const leaving = context.leave();
+	await tick();
+	assert.equal(context.dialogs.length, 1);
+	context.dialogs[0].hide();
+	await leaving;
+	assert.equal(context.counts().routes, 0);
+});
+
 test("Dismiss stays on the order; explicit save permits navigation", async () => {
 	const context = create_test_context();
 	let leaving = context.leave();
