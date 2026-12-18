@@ -45,6 +45,7 @@ app_include_js = [
 	"grid_overrides.bundle.js",
 	"/assets/srv_erp/js/smart_dsr_search.js?v=20261130-role-access-1",
 	"/assets/srv_erp/js/overdues_cache.js?v=23",
+	"/assets/srv_erp/js/uom_permissions.js",
 ]
 
 boot_session = [
@@ -502,6 +503,8 @@ permission_query_conditions = {
 	"SRV Production Entry Item": "srv_erp.production.permissions.entry_item_query",
 }
 has_permission = {
+	"Item": "srv_erp.item.uom_permissions.item_permission",
+	"UOM": "srv_erp.item.uom_permissions.uom_permission",
 	"Customer": "srv_erp.customer.salesperson_access.permission",
 	"SRV Production Schedule": "srv_erp.production.permissions.schedule_permission",
 	"SRV Production Assignment": "srv_erp.production.permissions.assignment_permission",
