@@ -26,7 +26,10 @@ def reconcile_delivery_quantities(doc, method=None):
 	for row in doc.get("items", []):
 		if not row.item_code:
 			continue
-		if not flt(row.qty).is_integer():
+		if (
+			frappe.get_cached_value("UOM", row.uom, "must_be_whole_number")
+			and not flt(row.qty).is_integer()
+		):
 			frappe.throw(
 				_(
 					"Row {0}: Delivery quantity must be a whole number in {1}. Add a separate row for another UOM."
