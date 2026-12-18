@@ -27,7 +27,7 @@ def reconcile_delivery_quantities(doc, method=None):
 		if not row.item_code:
 			continue
 		if (
-			frappe.get_cached_value("UOM", row.uom, "must_be_whole_number")
+			frappe.db.get_value("UOM", row.uom, "must_be_whole_number")
 			and not flt(row.qty).is_integer()
 		):
 			frappe.throw(
