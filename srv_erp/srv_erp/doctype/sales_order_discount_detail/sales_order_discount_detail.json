@@ -20,7 +20,7 @@
   },
   {
    "columns": 2,
-   "description": "Percentage applied to every Sales Order item rate.",
+   "description": "Cascading discount percentage applied sequentially to the order total.",
    "fieldname": "discount_percentage",
    "fieldtype": "Percent",
    "in_list_view": 1,

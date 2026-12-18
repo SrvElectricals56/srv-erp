@@ -5,12 +5,16 @@ import frappe
 
 from srv_erp.selling.sales_order_discount import (
 	CUSTOM_DISCOUNT_FIELD,
+	ERP_ADDITIONAL_DISCOUNT_PERCENTAGE_FIELD,
+	ERP_APPLY_DISCOUNT_ON_FIELD,
+	ERP_DISCOUNT_AMOUNT_FIELD,
 	LEGACY_ORDER_DISCOUNT_FIELD,
 	ORDER_DISCOUNT_BREAKDOWN_FIELD,
 	ORDER_DISCOUNT_DETAIL_DOCTYPE,
 	ORDER_DISCOUNT_SECTION_FIELD,
 	ORDER_DISCOUNT_TABLE_FIELD,
 	ORDER_DISCOUNT_TOTAL_FIELD,
+	SALE_DISCOUNT_FIELD,
 	apply_sales_order_rate_discount,
 	configure_sales_order_discount_table,
 	merge_discount_into_item_grid_columns,
@@ -46,11 +50,76 @@ class TestSalesOrderDiscount(TestCase):
 		)
 
 		with (
-			patch("srv_erp.selling.sales_order_discount._", side_effect=lambda message: message),
+			patch("srv_erp.selling.discounts.rate._", side_effect=lambda message: message),
 			patch("frappe.throw", side_effect=frappe.ValidationError),
 			self.assertRaises(frappe.ValidationError),
 		):
 			validate_sales_order_discounts(doc)
+
+	def test_item_sale_discount_must_be_between_zero_and_hundred(self):
+		doc = SalesOrderDiscountDoc(
+			{
+				"doctype": "Sales Order",
+				"items": [
+					SalesOrderDiscountRow(
+						{
+							"idx": 1,
+							SALE_DISCOUNT_FIELD: 105,
+						}
+					)
+				],
+			}
+		)
+
+		with (
+			patch("srv_erp.selling.discounts.rate._", side_effect=lambda message: message),
+			patch("frappe.throw", side_effect=frappe.ValidationError),
+			self.assertRaises(frappe.ValidationError),
+		):
+			validate_sales_order_discounts(doc)
+
+	def test_item_sale_discount_reduces_rate_before_totaling_and_does_not_compound(self):
+		row = SalesOrderDiscountRow(
+			{
+				"idx": 1,
+				"rate": 100,
+				SALE_DISCOUNT_FIELD: 10,
+			}
+		)
+
+		self.assertTrue(apply_sales_order_rate_discount(row))
+		self.assertEqual(row.rate, 90)
+		self.assertEqual(row.srv_rate_before_discount, 100)
+		self.assertEqual(row.srv_last_sale_discount_percentage, 10)
+
+		self.assertFalse(apply_sales_order_rate_discount(row))
+		self.assertEqual(row.rate, 90)
+		self.assertEqual(row.srv_rate_before_discount, 100)
+
+		row[SALE_DISCOUNT_FIELD] = 0
+		self.assertTrue(apply_sales_order_rate_discount(row))
+		self.assertEqual(row.rate, 100)
+		self.assertEqual(row.srv_rate_before_discount, 0)
+		self.assertEqual(row.srv_last_sale_discount_percentage, 0)
+
+	def test_item_sale_discount_and_srv_discount_cascade_without_compounding(self):
+		row = SalesOrderDiscountRow(
+			{
+				"idx": 1,
+				"rate": 100,
+				CUSTOM_DISCOUNT_FIELD: 10,
+				SALE_DISCOUNT_FIELD: 10,
+			}
+		)
+
+		self.assertTrue(apply_sales_order_rate_discount(row))
+		self.assertEqual(row.rate, 81)
+		self.assertEqual(row.srv_rate_before_discount, 100)
+		self.assertEqual(row.srv_last_discount_percentage, 10)
+		self.assertEqual(row.srv_last_sale_discount_percentage, 10)
+
+		self.assertFalse(apply_sales_order_rate_discount(row))
+		self.assertEqual(row.rate, 81)
 
 	def test_sales_order_discount_percentage_applies_on_current_rate(self):
 		row = SalesOrderDiscountRow(
@@ -141,49 +210,96 @@ class TestSalesOrderDiscount(TestCase):
 		self.assertEqual(row.rate, 90)
 		self.assertEqual(row.srv_rate_before_discount, 100)
 
-	def test_discount_table_total_syncs_summary_without_changing_item_rate(self):
-		item = SalesOrderDiscountRow(idx=1, rate=200)
+	def test_discount_table_cascades_discounts_and_syncs_erp_discount(self):
+		item = SalesOrderDiscountRow(idx=1, rate=100)
 		doc = SalesOrderDiscountDoc(
 			{
 				"doctype": "Sales Order",
 				LEGACY_ORDER_DISCOUNT_FIELD: 0,
 				ORDER_DISCOUNT_TOTAL_FIELD: 0,
+				ERP_ADDITIONAL_DISCOUNT_PERCENTAGE_FIELD: 0,
+				ERP_APPLY_DISCOUNT_ON_FIELD: "",
 				ORDER_DISCOUNT_TABLE_FIELD: [
 					SalesOrderDiscountRow(idx=1, discount_percentage=10),
-					SalesOrderDiscountRow(idx=2, discount_percentage=5),
+					SalesOrderDiscountRow(idx=2, discount_percentage=10),
 				],
 				"items": [item],
+				"grand_total": 100,
 			}
 		)
 
 		validate_sales_order_discounts(doc)
 
-		self.assertEqual(doc[LEGACY_ORDER_DISCOUNT_FIELD], 15)
-		self.assertEqual(doc[ORDER_DISCOUNT_TOTAL_FIELD], 15)
+		self.assertEqual(doc[LEGACY_ORDER_DISCOUNT_FIELD], 19)
+		self.assertEqual(doc[ORDER_DISCOUNT_TOTAL_FIELD], 19)
+		self.assertEqual(doc[ERP_ADDITIONAL_DISCOUNT_PERCENTAGE_FIELD], 19)
+		self.assertEqual(doc[ERP_APPLY_DISCOUNT_ON_FIELD], "Grand Total")
 		self.assertIsNone(item.srv_discount_percentage)
-		self.assertEqual(item.rate, 200)
-		self.assertFalse(doc.taxes_recalculated)
+		self.assertEqual(item.rate, 100)
+		self.assertTrue(doc.taxes_recalculated)
 
-	def test_discount_table_total_cannot_exceed_one_hundred(self):
+	def test_discount_table_cascades_sixty_and_fifty_to_eighty_percent(self):
+		doc = SalesOrderDiscountDoc(
+			{
+				"doctype": "Sales Order",
+				LEGACY_ORDER_DISCOUNT_FIELD: 0,
+				ORDER_DISCOUNT_TOTAL_FIELD: 0,
+				ERP_ADDITIONAL_DISCOUNT_PERCENTAGE_FIELD: 0,
+				ERP_APPLY_DISCOUNT_ON_FIELD: "Grand Total",
+				ORDER_DISCOUNT_TABLE_FIELD: [
+					SalesOrderDiscountRow(idx=1, discount_percentage=60),
+					SalesOrderDiscountRow(idx=2, discount_percentage=50),
+				],
+				"items": [],
+				"grand_total": 100,
+			}
+		)
+
+		validate_sales_order_discounts(doc)
+
+		self.assertEqual(doc[ORDER_DISCOUNT_TOTAL_FIELD], 80)
+		self.assertEqual(doc[ERP_ADDITIONAL_DISCOUNT_PERCENTAGE_FIELD], 80)
+		self.assertTrue(doc.taxes_recalculated)
+
+	def test_discount_table_row_cannot_exceed_one_hundred(self):
 		doc = SalesOrderDiscountDoc(
 			{
 				"doctype": "Sales Order",
 				ORDER_DISCOUNT_TABLE_FIELD: [
-					SalesOrderDiscountRow(idx=1, discount_percentage=60),
-					SalesOrderDiscountRow(idx=2, discount_percentage=50),
+					SalesOrderDiscountRow(idx=1, discount_percentage=101),
 				],
 				"items": [],
 			}
 		)
 
 		with (
-			patch("srv_erp.selling.sales_order_discount._", side_effect=lambda message: message),
+			patch("srv_erp.selling.discounts.order_table._", side_effect=lambda message: message),
 			patch("frappe.throw", side_effect=frappe.ValidationError),
 			self.assertRaises(frappe.ValidationError),
 		):
 			validate_sales_order_discounts(doc)
 
-	def test_item_grid_template_keeps_columns_and_adds_applied_discount(self):
+	def test_clearing_discount_table_clears_erp_discount_amount(self):
+		doc = SalesOrderDiscountDoc(
+			{
+				"doctype": "Sales Order",
+				LEGACY_ORDER_DISCOUNT_FIELD: 19,
+				ORDER_DISCOUNT_TOTAL_FIELD: 19,
+				ERP_ADDITIONAL_DISCOUNT_PERCENTAGE_FIELD: 19,
+				ERP_DISCOUNT_AMOUNT_FIELD: 19,
+				ORDER_DISCOUNT_TABLE_FIELD: [],
+				"items": [],
+			}
+		)
+
+		validate_sales_order_discounts(doc)
+
+		self.assertEqual(doc[ORDER_DISCOUNT_TOTAL_FIELD], 0)
+		self.assertEqual(doc[ERP_ADDITIONAL_DISCOUNT_PERCENTAGE_FIELD], 0)
+		self.assertEqual(doc[ERP_DISCOUNT_AMOUNT_FIELD], 0)
+		self.assertTrue(doc.taxes_recalculated)
+
+	def test_item_grid_template_keeps_columns_and_adds_both_discount_fields(self):
 		columns = merge_discount_into_item_grid_columns(
 			[
 				{"fieldname": "item_code", "columns": 2},
@@ -204,6 +320,7 @@ class TestSalesOrderDiscount(TestCase):
 				"stock_qty",
 				"rate",
 				CUSTOM_DISCOUNT_FIELD,
+				SALE_DISCOUNT_FIELD,
 				"stock_uom_rate",
 			],
 		)
@@ -214,11 +331,11 @@ class TestSalesOrderDiscount(TestCase):
 				"frappe.custom.doctype.custom_field.custom_field.create_custom_fields"
 			) as create_custom_fields,
 			patch(
-				"srv_erp.selling.sales_order_discount.frappe.db.exists",
+				"srv_erp.selling.discounts.order_table.frappe.db.exists",
 				return_value="Sales Order-custom_discount__as_per_list",
 			),
-			patch("srv_erp.selling.sales_order_discount.frappe.db.set_value") as set_value,
-			patch("srv_erp.selling.sales_order_discount.frappe.clear_cache"),
+			patch("srv_erp.selling.discounts.order_table.frappe.db.set_value") as set_value,
+			patch("srv_erp.selling.discounts.order_table.frappe.clear_cache"),
 		):
 			configure_sales_order_discount_table()
 
@@ -238,7 +355,7 @@ class TestSalesOrderDiscount(TestCase):
 		self.assertEqual(fields[2]["insert_after"], "column_break3")
 		self.assertEqual(fields[2]["read_only"], 1)
 		self.assertEqual(fields[2]["hidden"], 1)
-		self.assertEqual(fields[2]["label"], "Total Discount (%)")
+		self.assertEqual(fields[2]["label"], "Effective Discount (%)")
 		self.assertEqual(fields[3]["fieldtype"], "HTML")
 		self.assertEqual(fields[3]["insert_after"], ORDER_DISCOUNT_TOTAL_FIELD)
 		set_value.assert_called_once_with(

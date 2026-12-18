@@ -5,6 +5,10 @@ from frappe import _
 from frappe.utils import flt
 
 from .constants import (
+	ERP_ADDITIONAL_DISCOUNT_PERCENTAGE_FIELD,
+	ERP_APPLY_DISCOUNT_ON_FIELD,
+	ERP_BASE_DISCOUNT_AMOUNT_FIELD,
+	ERP_DISCOUNT_AMOUNT_FIELD,
 	LEGACY_ORDER_DISCOUNT_FIELD,
 	ORDER_DISCOUNT_BREAKDOWN_FIELD,
 	ORDER_DISCOUNT_DETAIL_DOCTYPE,
@@ -26,8 +30,8 @@ def has_document_field(doc, fieldname):
 
 
 def get_order_discount_percentage(doc):
-	"""Return the additive order discount after validating every row."""
-	total = 0.0
+	"""Return the cascading effective order discount after validating every row."""
+	remaining_factor = 1.0
 	for row in doc.get(ORDER_DISCOUNT_TABLE_FIELD) or []:
 		percentage = flt(row.get(ORDER_DISCOUNT_PERCENTAGE_FIELD))
 		if percentage < 0 or percentage > 100:
@@ -35,27 +39,36 @@ def get_order_discount_percentage(doc):
 				_("Discount row {0}: Discount Amount (%) must be between 0 and 100.").format(row.idx),
 				frappe.ValidationError,
 			)
-		total += percentage
+		remaining_factor *= 1.0 - percentage / 100.0
 
-	if total > 100:
-		frappe.throw(
-			_("Total discount from all Discount rows cannot exceed 100%."),
-			frappe.ValidationError,
-		)
-	return total
+	return round((1.0 - remaining_factor) * 100.0, 9)
 
 
 def sync_order_discount_table(doc):
-	"""Validate and persist the calculated total without changing item rates."""
+	"""Validate and sync the cascading discount into ERPNext order discount fields."""
 	if not has_document_field(doc, ORDER_DISCOUNT_TABLE_FIELD):
 		return None
 
-	total = get_order_discount_percentage(doc)
+	effective_discount = get_order_discount_percentage(doc)
 	if has_document_field(doc, LEGACY_ORDER_DISCOUNT_FIELD):
-		_set_value(doc, LEGACY_ORDER_DISCOUNT_FIELD, total)
+		_set_value(doc, LEGACY_ORDER_DISCOUNT_FIELD, effective_discount)
 	if has_document_field(doc, ORDER_DISCOUNT_TOTAL_FIELD):
-		_set_value(doc, ORDER_DISCOUNT_TOTAL_FIELD, total)
-	return total
+		_set_value(doc, ORDER_DISCOUNT_TOTAL_FIELD, effective_discount)
+
+	if has_document_field(doc, ERP_ADDITIONAL_DISCOUNT_PERCENTAGE_FIELD):
+		_set_value(doc, ERP_ADDITIONAL_DISCOUNT_PERCENTAGE_FIELD, effective_discount)
+		if effective_discount > 0:
+			if has_document_field(doc, ERP_APPLY_DISCOUNT_ON_FIELD) and not doc.get(
+				ERP_APPLY_DISCOUNT_ON_FIELD
+			):
+				_set_value(doc, ERP_APPLY_DISCOUNT_ON_FIELD, "Grand Total")
+		else:
+			if has_document_field(doc, ERP_DISCOUNT_AMOUNT_FIELD):
+				_set_value(doc, ERP_DISCOUNT_AMOUNT_FIELD, 0)
+			if has_document_field(doc, ERP_BASE_DISCOUNT_AMOUNT_FIELD):
+				_set_value(doc, ERP_BASE_DISCOUNT_AMOUNT_FIELD, 0)
+
+	return effective_discount
 
 
 def configure_sales_order_discount_table():
@@ -74,7 +87,7 @@ def configure_sales_order_discount_table():
 					"label": "Discount",
 				},
 				{
-					"description": "Discount percentages are added together and applied to every item rate. The total cannot exceed 100%.",
+					"description": "Discount percentages cascade sequentially on the order total (for example, 10% then 10% gives 19% effective discount).",
 					"fieldname": ORDER_DISCOUNT_TABLE_FIELD,
 					"fieldtype": "Table",
 					"insert_after": ORDER_DISCOUNT_SECTION_FIELD,
@@ -87,10 +100,10 @@ def configure_sales_order_discount_table():
 					"fieldname": ORDER_DISCOUNT_TOTAL_FIELD,
 					"fieldtype": "Percent",
 					"insert_after": "column_break3",
-					"label": "Total Discount (%)",
+					"label": "Effective Discount (%)",
 					"hidden": 1,
 					"no_copy": 1,
-					"precision": "2",
+					"precision": "6",
 					"read_only": 1,
 				},
 				{

@@ -15,6 +15,7 @@ from srv_erp.selling.sales_order_item_approval import (
 	APPROVAL_SUMMARY_FIELD,
 	APPROVED_FIELD,
 	APPROVER_ROLE_SETTING,
+	CUSTOMER_APPROVED_ORDER_COUNT_FIELD,
 	DEFAULT_APPROVER_ROLE,
 	DEFAULT_LOOKBACK_MONTHS,
 	ENABLE_SETTING,
@@ -112,7 +113,11 @@ def build_sales_order_item_approval_workflow(
 				"next_state": STATE_APPROVED,
 				"allowed": approver_role,
 				"allow_self_approval": self_approval,
-				"condition": 'doc.brand_filter != "SRV" and frappe.session.user == "Administrator"',
+				"condition": (
+					f'(doc.brand_filter != "SRV" or (doc.get("{CUSTOMER_APPROVED_ORDER_COUNT_FIELD}") or 0) == 1) '
+					f'and (doc.get("{CUSTOMER_APPROVED_ORDER_COUNT_FIELD}") or 0) < 2 '
+					'and frappe.session.user == "Administrator"'
+				),
 			},
 			{
 				"state": STATE_PENDING,
@@ -120,7 +125,10 @@ def build_sales_order_item_approval_workflow(
 				"next_state": STATE_REJECTED,
 				"allowed": approver_role,
 				"allow_self_approval": self_approval,
-				"condition": 'doc.brand_filter != "SRV" and frappe.session.user == "Administrator"',
+				"condition": (
+					f'(doc.brand_filter != "SRV" or (doc.get("{CUSTOMER_APPROVED_ORDER_COUNT_FIELD}") or 0) >= 1) '
+					'and frappe.session.user == "Administrator"'
+				),
 			},
 			{
 				"state": STATE_PENDING,
@@ -128,7 +136,10 @@ def build_sales_order_item_approval_workflow(
 				"next_state": STATE_APPROVED,
 				"allowed": REQUESTER_ROLE,
 				"allow_self_approval": 1,
-				"condition": 'doc.brand_filter == "SRV"',
+				"condition": (
+					'doc.brand_filter == "SRV" '
+					f'and (doc.get("{CUSTOMER_APPROVED_ORDER_COUNT_FIELD}") or 0) == 0'
+				),
 			},
 			{
 				"state": STATE_REJECTED,
@@ -197,6 +208,17 @@ def create_sales_order_item_approval_custom_fields():
 					"hidden": 1,
 					"insert_after": APPROVAL_REQUIRED_FIELD,
 					"label": "Items Approved",
+					"no_copy": 1,
+					"read_only": 1,
+				},
+				{
+					"default": "0",
+					"description": "Derived count of open Approved Sales Orders for this customer. Used by the approval workflow.",
+					"fieldname": CUSTOMER_APPROVED_ORDER_COUNT_FIELD,
+					"fieldtype": "Int",
+					"hidden": 1,
+					"insert_after": APPROVED_FIELD,
+					"label": "Customer Approved Order Count",
 					"no_copy": 1,
 					"read_only": 1,
 				},

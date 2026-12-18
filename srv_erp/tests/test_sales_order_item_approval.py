@@ -11,6 +11,7 @@ from srv_erp.selling.sales_order_item_approval import (
 	APPROVAL_SUMMARY_FIELD,
 	APPROVED_FIELD,
 	APPROVER_ROLE_SETTING,
+	CUSTOMER_APPROVED_ORDER_COUNT_FIELD,
 	ENABLE_SETTING,
 	ITEM_APPROVAL_FIELD,
 	LOOKBACK_MONTHS_SETTING,
@@ -19,11 +20,15 @@ from srv_erp.selling.sales_order_item_approval import (
 	add_sales_order_item_approval_to_boot,
 	build_approval_summary,
 	customer_has_order_history,
+	get_customer_approved_order_status,
+	get_customer_approved_orders,
 	get_customer_item_history,
 	get_items_requiring_approval,
 	is_self_approval_allowed,
 	mark_items_requiring_approval,
 	normalize_sales_order_workflow_state,
+	validate_customer_approved_order_count,
+	validate_customer_approved_order_limit,
 	validate_sales_order_item_approval_submission,
 	validate_sales_order_brand_approval,
 	validate_sales_order_item_history,
@@ -383,6 +388,37 @@ class TestSalesOrderItemApprovalWorkflowDefinition(TestCase):
 		self.assertEqual(submit["allowed"], REQUESTER_ROLE)
 		self.assertEqual(submit["allow_self_approval"], 1)
 		self.assertEqual(submit["next_state"], STATE_APPROVED)
+
+	def test_workflow_routes_approval_when_customer_has_approved_orders(self):
+		workflow = build_sales_order_item_approval_workflow("Sales Manager")
+		cases = (
+			("SRV", 1, "sales@example.test", set()),
+			("SRV", 1, "manager@example.test", set()),
+			("SRV", 1, "Administrator", {ACTION_APPROVE, ACTION_REJECT}),
+			("Other Brand", 1, "sales@example.test", set()),
+			("Other Brand", 1, "Administrator", {ACTION_APPROVE, ACTION_REJECT}),
+			("SRV", 2, "sales@example.test", set()),
+			("SRV", 2, "Administrator", {ACTION_REJECT}),
+			("Other Brand", 2, "Administrator", {ACTION_REJECT}),
+		)
+		for brand, approved_count, user, actions in cases:
+			with self.subTest(brand=brand, approved_count=approved_count, user=user):
+				available = {
+					t["action"]
+					for t in workflow["transitions"]
+					if t["state"] == STATE_PENDING
+					and frappe.safe_eval(
+						t.get("condition") or "True",
+						{"frappe": frappe._dict(session=frappe._dict(user=user))},
+						{
+							"doc": frappe._dict(
+								brand_filter=brand,
+								**{CUSTOMER_APPROVED_ORDER_COUNT_FIELD: approved_count},
+							)
+						},
+					)
+				}
+				self.assertEqual(available, actions)
 
 	def test_approved_state_submits_and_sets_approval_flag(self):
 		workflow = build_sales_order_item_approval_workflow("Sales Manager")
@@ -788,3 +824,107 @@ class TestSalesOrderItemSelfApproval(TestCase):
 		self.assertTrue(config["enabled"])
 		self.assertTrue(config["allow_self_approval"])
 		self.assertEqual(config["approver_role"], "Sales Manager")
+
+
+class TestCustomerApprovedOrderLimit(TestCase):
+	@patch("srv_erp.selling.sales_order_item_approval.frappe")
+	def test_get_customer_approved_orders_excludes_closed_cancelled_and_fully_delivered(self, frappe_mock):
+		frappe_mock.db.has_column.return_value = True
+		frappe_mock.db.sql.return_value = [{"name": "SAL-ORD-0001"}]
+
+		orders = get_customer_approved_orders("CUST-1", exclude_order="SAL-ORD-0002")
+
+		self.assertEqual(orders, [{"name": "SAL-ORD-0001"}])
+		query, params = frappe_mock.db.sql.call_args.args
+		self.assertIn("docstatus = 1", query)
+		self.assertIn("NOT IN ('Closed', 'Cancelled', 'Completed')", query)
+		self.assertIn("!= 'Fully Delivered'", query)
+		self.assertIn("name != %(exclude_order)s", query)
+		self.assertEqual(params["customer"], "CUST-1")
+		self.assertEqual(params["exclude_order"], "SAL-ORD-0002")
+
+	@patch("srv_erp.selling.sales_order_item_approval.get_customer_approved_orders")
+	def test_validate_customer_approved_order_count_updates_draft_without_blocking(self, get_orders):
+		get_orders.return_value = [{"name": "SAL-ORD-1"}, {"name": "SAL-ORD-2"}]
+		doc = FakeDoc(name="SAL-ORD-3", customer="CUST-1", docstatus=0)
+
+		validate_customer_approved_order_count(doc)
+
+		self.assertEqual(doc[CUSTOMER_APPROVED_ORDER_COUNT_FIELD], 2)
+
+	@patch("srv_erp.selling.sales_order_item_approval._", side_effect=lambda value: value)
+	@patch("srv_erp.selling.sales_order_item_approval.get_customer_approved_orders")
+	@patch("srv_erp.selling.sales_order_item_approval.frappe")
+	def test_zero_existing_approved_orders_allows_normal_submission(
+		self, frappe_mock, get_orders, _translate
+	):
+		get_orders.return_value = []
+		frappe_mock.session.user = "sales@example.test"
+		doc = FakeDoc(name="SAL-ORD-1", customer="CUST-1")
+
+		validate_customer_approved_order_limit(doc)
+
+		frappe_mock.throw.assert_not_called()
+
+	@patch("srv_erp.selling.sales_order_item_approval._", side_effect=lambda value: value)
+	@patch("srv_erp.selling.sales_order_item_approval.get_customer_approved_orders")
+	@patch("srv_erp.selling.sales_order_item_approval.frappe")
+	def test_one_existing_approved_order_blocks_non_admin_and_allows_admin(
+		self, frappe_mock, get_orders, _translate
+	):
+		get_orders.return_value = [{"name": "SAL-ORD-1"}]
+		frappe_mock.throw.side_effect = frappe.PermissionError
+		doc = FakeDoc(name="SAL-ORD-2", customer="CUST-1")
+
+		for user in ("sales@example.test", "manager@example.test"):
+			frappe_mock.session.user = user
+			with self.subTest(user=user), self.assertRaises(frappe.PermissionError):
+				validate_customer_approved_order_limit(doc)
+		self.assertIn(
+			"Cannot create more than one order for customer. Admin must approve the order",
+			frappe_mock.throw.call_args.args[0],
+		)
+
+		frappe_mock.throw.reset_mock()
+		frappe_mock.session.user = "Administrator"
+		validate_customer_approved_order_limit(doc)
+		frappe_mock.throw.assert_not_called()
+
+	@patch("srv_erp.selling.sales_order_item_approval._", side_effect=lambda value: value)
+	@patch("srv_erp.selling.sales_order_item_approval.get_customer_approved_orders")
+	@patch("srv_erp.selling.sales_order_item_approval.frappe")
+	def test_two_existing_approved_orders_blocks_everyone_including_admin(
+		self, frappe_mock, get_orders, _translate
+	):
+		get_orders.return_value = [{"name": "SAL-ORD-1"}, {"name": "SAL-ORD-2"}]
+		frappe_mock.throw.side_effect = frappe.ValidationError
+		frappe_mock.bold.side_effect = lambda value: value
+		doc = FakeDoc(name="SAL-ORD-3", customer="CUST-1")
+
+		for user in ("Administrator", "manager@example.test", "sales@example.test"):
+			frappe_mock.session.user = user
+			with self.subTest(user=user), self.assertRaises(frappe.ValidationError):
+				validate_customer_approved_order_limit(doc)
+
+	@patch("srv_erp.selling.sales_order_item_approval.get_customer_approved_orders")
+	@patch("srv_erp.selling.sales_order_item_approval.frappe")
+	def test_status_endpoint_syncs_stale_draft_count_and_returns_links(self, frappe_mock, get_orders):
+		frappe_mock.session.user = "Administrator"
+		frappe_mock.has_permission.return_value = True
+		frappe_mock.db.exists.return_value = True
+		frappe_mock.db.has_column.return_value = True
+		frappe_mock.db.get_value.side_effect = [0, 0]
+		get_orders.return_value = [{"name": "SAL-ORD-1", "transaction_date": "2026-12-16", "grand_total": 500}]
+
+		result = get_customer_approved_order_status.__wrapped__("CUST-1", "SAL-ORD-2")
+
+		self.assertEqual(result["count"], 1)
+		self.assertTrue(result["is_admin"])
+		self.assertEqual(result["orders"][0]["name"], "SAL-ORD-1")
+		frappe_mock.db.set_value.assert_called_once_with(
+			"Sales Order",
+			"SAL-ORD-2",
+			CUSTOMER_APPROVED_ORDER_COUNT_FIELD,
+			1,
+			update_modified=False,
+		)

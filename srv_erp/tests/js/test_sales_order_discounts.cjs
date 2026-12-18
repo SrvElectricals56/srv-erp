@@ -66,25 +66,73 @@ assert.equal(rows.new.rate, 90);
 rows.new.__applying_srv_rate_discount = false;
 context.apply_rate_discount({}, "Sales Order Item", "new");
 assert.equal(rows.new.rate, 90, "Recalculation must not compound discounts");
-rows.table = { rate: 200, srv_discount_percentage: 0 };
+rows.sale = { rate: 100, srv_sale_discount_percentage: 10 };
+context.apply_rate_discount({}, "Sales Order Item", "sale");
+assert.equal(rows.sale.rate, 90, "Item Sale Discount must reduce rate before totaling");
+assert.equal(rows.sale.srv_rate_before_discount, 100);
+assert.equal(rows.sale.srv_last_sale_discount_percentage, 10);
+rows.sale.__applying_srv_rate_discount = false;
+context.apply_rate_discount({}, "Sales Order Item", "sale");
+assert.equal(rows.sale.rate, 90, "Sale Discount must not compound on recalculation");
+rows.sale.srv_sale_discount_percentage = 0;
+context.apply_rate_discount({}, "Sales Order Item", "sale");
+assert.equal(rows.sale.rate, 100, "Clearing Sale Discount must restore original rate");
+
+rows.table = { rate: 200, srv_discount_percentage: 0, srv_sale_discount_percentage: 0 };
 const tableForm = {
   doc: {
     custom_discount__as_per_list: 0,
     srv_total_discount_percentage: 0,
+    additional_discount_percentage: 0,
+    apply_discount_on: "",
+    discount_amount: 0,
     srv_discounts: [
       { discount_percentage: 10 },
-      { discount_percentage: 5 },
+      { discount_percentage: 10 },
     ],
     items: [{ doctype: "Sales Order Item", name: "table" }],
   },
   refresh_field() {},
 };
-assert.equal(context.get_order_discount_percentage(tableForm), 15);
+assert.equal(context.get_order_discount_percentage(tableForm), 19);
 context.sync_order_discount_table(tableForm);
-assert.equal(tableForm.doc.custom_discount__as_per_list, 15);
-assert.equal(tableForm.doc.srv_total_discount_percentage, 15);
+assert.equal(tableForm.doc.custom_discount__as_per_list, 19);
+assert.equal(tableForm.doc.srv_total_discount_percentage, 19);
+assert.equal(tableForm.doc.additional_discount_percentage, 19);
+assert.equal(tableForm.doc.apply_discount_on, "Grand Total");
 context.apply_rate_discount({}, "Sales Order Item", "table");
 assert.equal(rows.table.rate, 200, "Order discount must not change the item rate");
+const cascadingTenTen = context.get_order_discount_amounts(
+  {
+    doc: {
+      grand_total: 81,
+      rounded_total: 81,
+      discount_amount: 19,
+      additional_discount_percentage: 19,
+      apply_discount_on: "Grand Total",
+      items: [],
+    },
+  },
+  19
+);
+assert.equal(cascadingTenTen.amount_before_discount, 100);
+assert.equal(cascadingTenTen.discount_amount, 19);
+assert.equal(cascadingTenTen.amount_after_discount, 81);
+tableForm.doc.srv_discounts = [
+  { discount_percentage: 10 },
+  { discount_percentage: 5 },
+];
+assert.equal(context.get_order_discount_percentage(tableForm), 14.5);
+tableForm.doc.srv_discounts = [
+  { discount_percentage: 60 },
+  { discount_percentage: 50 },
+];
+assert.equal(context.get_order_discount_percentage(tableForm), 80);
+assert.equal(context.validate_order_discount_rows(tableForm), true);
+tableForm.doc.srv_discounts = [];
+context.sync_order_discount_table(tableForm);
+assert.equal(tableForm.doc.additional_discount_percentage, 0);
+assert.equal(tableForm.doc.discount_amount, 0);
 const amountSummary = context.get_order_discount_amounts(
   { doc: { grand_total: 1000, rounded_total: 1000, items: [] } },
   32
