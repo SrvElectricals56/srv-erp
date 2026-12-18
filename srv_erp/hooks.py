@@ -40,6 +40,7 @@ app_include_js = [
 	"/assets/srv_erp/js/home_collections.js?v=20261121-4",
 	"/assets/srv_erp/js/salesperson_home.js?v=20261204-5",
 	"/assets/srv_erp/js/sales_person_defaults.js",
+	"/assets/srv_erp/js/user_mobile_profile.js",
 	"/assets/srv_erp/js/customer_quick_entry.js?v=20261127-customer-personal-dates-2",
 	"/assets/srv_erp/js/dynamic_item_request.js",
 	"grid_overrides.bundle.js",
@@ -60,7 +61,7 @@ boot_session = [
 
 # include js, css files in header of web template
 # web_include_css = "/assets/srv_erp/css/srv_erp.css"
-# web_include_js = "/assets/srv_erp/js/srv_erp.js"
+web_include_js = "/assets/srv_erp/js/login_otp.js?v=20261217-otp-layout-4"
 
 # include custom scss in every website theme (without file extension ".scss")
 # website_theme_scss = "srv_erp/public/scss/website"
