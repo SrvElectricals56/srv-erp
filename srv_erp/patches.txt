@@ -41,3 +41,4 @@ srv_erp.patches.disable_stock_balance_prepared
 
 srv_erp.patches.zero_order_discount_defaults
 srv_erp.patches.add_sales_order_discount_table
+srv_erp.patches.enable_sales_order_current_stock_column

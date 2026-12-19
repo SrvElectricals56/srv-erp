@@ -46,7 +46,9 @@ function makeFrm(customer = "CUST-1", count = 1, orders = [{ name: "SAL-ORD-1" }
       set_headline_alert(message, color) {
         headlines.push({ message, color });
       },
-      clear_headline() {},
+      clear_headline() {
+        headlines.length = 0;
+      },
     },
   };
 }
@@ -71,6 +73,11 @@ assert.equal(
   context.render_customer_approved_order_alert(adminFrm, { toast: true }),
   true
 );
+assert.equal(
+  context.render_customer_approved_order_alert(adminFrm, { toast: false }),
+  true
+);
+assert.equal(headlines.length, 1, "Repeated headline updates must not duplicate warnings");
 assert.match(headlines.at(-1).message, /Already Approved order exist for Test Customer/);
 assert.match(headlines.at(-1).message, /href="\/app\/sales-order\/SAL-ORD-2026-0001"/);
 assert.match(alerts.at(-1).message, /Already Approved order exist for Test Customer/);
@@ -96,23 +103,70 @@ assert.match(headlines.at(-1).message, /href="\/app\/sales-order\/SAL-ORD-2"/);
 const cleanFrm = makeFrm("CUST-1", 0, []);
 assert.equal(context.render_customer_approved_order_alert(cleanFrm, { toast: true }), false);
 
-// Case 5: Select Brand lock based on items table.
+// Case 5: Select Brand lock based on items table (keeps field visible, never sets read_only=1).
 const dfProps = {};
+const inputProps = {};
+const inputAttrs = {};
+const linkBtnState = { disabledClass: false, pointerEvents: "" };
+let awesompleteClosed = false;
+const linkBtnProxy = {
+  toggleClass(cls, val) {
+    if (cls === "disabled") linkBtnState.disabledClass = val;
+    return linkBtnProxy;
+  },
+  css(prop, val) {
+    if (prop === "pointer-events") linkBtnState.pointerEvents = val;
+    return linkBtnProxy;
+  },
+};
 const brandLockFrm = {
-  doc: { items: [{ item_code: "" }] },
+  doc: { docstatus: 0, items: [{ item_code: "" }] },
+  fields_dict: {
+    brand_filter: {
+      df: { read_only: 0 },
+      $input: {
+        prop(name, val) {
+          inputProps[name] = val;
+        },
+        attr(name, val) {
+          inputAttrs[name] = val;
+        },
+      },
+      $input_area: {
+        find(selector) {
+          if (selector === ".link-btn") return linkBtnProxy;
+          return null;
+        },
+      },
+      awesomplete: {
+        close() {
+          awesompleteClosed = true;
+        },
+      },
+    },
+  },
   set_df_property(fieldname, prop, value) {
     dfProps[`${fieldname}.${prop}`] = value;
   },
 };
 context.toggle_sales_order_brand_filter_lock(brandLockFrm);
-assert.equal(dfProps["brand_filter.read_only"], 0, "Blank placeholder row keeps Select Brand editable");
+assert.equal(dfProps["brand_filter.read_only"], undefined, "Must not set read_only=1 on df");
+assert.equal(inputProps.disabled, false, "Blank placeholder row keeps Select Brand editable");
+assert.equal(linkBtnState.pointerEvents, "");
 
 brandLockFrm.doc.items.push({ item_code: "ITEM-001" });
 context.toggle_sales_order_brand_filter_lock(brandLockFrm);
-assert.equal(dfProps["brand_filter.read_only"], 1, "Adding an item disables Select Brand");
+assert.equal(dfProps["brand_filter.read_only"], undefined, "Must keep field visible even when empty");
+assert.equal(inputProps.disabled, true, "Adding an item disables Select Brand input");
+assert.equal(inputAttrs["aria-disabled"], "true");
+assert.equal(linkBtnState.disabledClass, true);
+assert.equal(linkBtnState.pointerEvents, "none");
+assert.equal(awesompleteClosed, true);
 
 brandLockFrm.doc.items = [{ item_code: "" }];
 context.toggle_sales_order_brand_filter_lock(brandLockFrm);
-assert.equal(dfProps["brand_filter.read_only"], 0, "Removing all items re-enables Select Brand");
+assert.equal(inputProps.disabled, false, "Removing all items re-enables Select Brand input");
+assert.equal(linkBtnState.disabledClass, false);
+assert.equal(linkBtnState.pointerEvents, "");
 
 console.log("Sales Order customer approved order limit JS checks passed");
