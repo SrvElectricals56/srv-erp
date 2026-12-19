@@ -15,13 +15,13 @@ from srv_erp.selling.sales_order_item_approval import (
 	APPROVAL_SUMMARY_FIELD,
 	APPROVED_FIELD,
 	APPROVER_ROLE_SETTING,
+	ADMIN_APPROVER_ROLE,
 	CUSTOMER_APPROVED_ORDER_COUNT_FIELD,
-	DEFAULT_APPROVER_ROLE,
+	DEFAULT_SUBMITTER_ROLE,
 	DEFAULT_LOOKBACK_MONTHS,
 	ENABLE_SETTING,
 	ITEM_APPROVAL_FIELD,
 	LOOKBACK_MONTHS_SETTING,
-	REQUESTER_ROLE,
 	SALES_ORDER,
 	SALES_ORDER_ITEM,
 	STATE_APPROVED,
@@ -30,7 +30,7 @@ from srv_erp.selling.sales_order_item_approval import (
 	STATE_REJECTED,
 	WORKFLOW_NAME,
 	WORKFLOW_STATE_FIELD,
-	get_approver_role,
+	get_submitter_role,
 	is_enabled,
 	is_self_approval_allowed,
 )
@@ -68,9 +68,9 @@ WORKFLOW_TRANSITION_DEFAULTS = {
 
 
 def build_sales_order_item_approval_workflow(
-	approver_role: str, allow_self_approval: bool = False
+	submitter_role: str, allow_self_approval: bool = False
 ) -> dict:
-	"""Let salespeople submit SRV; route other brands to the configured approver role."""
+	"""Allow the configured role to submit SRV items and request OEM review."""
 	self_approval = 1 if allow_self_approval else 0
 	return {
 		"doctype": "Workflow",
@@ -85,22 +85,22 @@ def build_sales_order_item_approval_workflow(
 		"states": [
 			# Requester owns the order while it waits for review; a rejected
 			# order stays editable so it can be corrected and sent back.
-			{"state": STATE_PENDING, "doc_status": "0", "allow_edit": REQUESTER_ROLE},
+			{"state": STATE_PENDING, "doc_status": "0", "allow_edit": submitter_role},
 			{
 				"state": STATE_APPROVED,
 				"doc_status": "1",
-				"allow_edit": approver_role,
+				"allow_edit": ADMIN_APPROVER_ROLE,
 				"update_field": APPROVED_FIELD,
 				"update_value": "1",
 				# Fall through to the Sales Order list indicator so a Closed
 				# order still shows "Closed" while an open one shows "Approved".
 				"avoid_status_override": 1,
 			},
-			{"state": STATE_REJECTED, "doc_status": "0", "allow_edit": REQUESTER_ROLE},
+			{"state": STATE_REJECTED, "doc_status": "0", "allow_edit": submitter_role},
 			{
 				"state": STATE_CANCELLED,
 				"doc_status": "2",
-				"allow_edit": approver_role,
+				"allow_edit": ADMIN_APPROVER_ROLE,
 				"update_field": APPROVED_FIELD,
 				"update_value": "0",
 				"avoid_status_override": 1,
@@ -111,40 +111,40 @@ def build_sales_order_item_approval_workflow(
 				"state": STATE_PENDING,
 				"action": ACTION_APPROVE,
 				"next_state": STATE_APPROVED,
-				"allowed": approver_role,
+				"allowed": ADMIN_APPROVER_ROLE,
 				"allow_self_approval": self_approval,
 				"condition": (
-					f'(doc.brand_filter != "SRV" or (doc.get("{CUSTOMER_APPROVED_ORDER_COUNT_FIELD}") or 0) == 1) '
-					f'and (doc.get("{CUSTOMER_APPROVED_ORDER_COUNT_FIELD}") or 0) < 2 '
+					f'doc.brand_filter != "SRV" '
+					f'and doc.get("{REVIEW_FIELD}") == 1 '
+					f'and (doc.get("{CUSTOMER_APPROVED_ORDER_COUNT_FIELD}") or 0) < 2'
 				),
 			},
 			{
 				"state": STATE_PENDING,
 				"action": ACTION_REJECT,
 				"next_state": STATE_REJECTED,
-				"allowed": approver_role,
+				"allowed": ADMIN_APPROVER_ROLE,
 				"allow_self_approval": self_approval,
 				"condition": (
-					f'(doc.brand_filter != "SRV" or (doc.get("{CUSTOMER_APPROVED_ORDER_COUNT_FIELD}") or 0) >= 1) '
+					f'doc.brand_filter != "SRV" '
+					f'and doc.get("{REVIEW_FIELD}") == 1'
 				),
 			},
 			{
 				"state": STATE_PENDING,
 				"action": ACTION_SUBMIT,
 				"next_state": STATE_APPROVED,
-				"allowed": REQUESTER_ROLE,
+				"allowed": submitter_role,
 				"allow_self_approval": 1,
-				"condition": (
-					'doc.brand_filter == "SRV" '
-					f'and (doc.get("{CUSTOMER_APPROVED_ORDER_COUNT_FIELD}") or 0) == 0'
-				),
+				"condition": 'doc.brand_filter == "SRV"',
 			},
 			{
 				"state": STATE_REJECTED,
 				"action": ACTION_SEND_FOR_APPROVAL,
 				"next_state": STATE_PENDING,
-				"allowed": REQUESTER_ROLE,
+				"allowed": submitter_role,
 				"allow_self_approval": 1,
+				"condition": 'doc.brand_filter != "SRV"',
 			},
 			# A submitted order can only be cancelled through the workflow; the
 			# native Cancel button is suppressed once a cancelling state exists.
@@ -152,7 +152,7 @@ def build_sales_order_item_approval_workflow(
 				"state": STATE_APPROVED,
 				"action": ACTION_CANCEL,
 				"next_state": STATE_CANCELLED,
-				"allowed": approver_role,
+				"allowed": ADMIN_APPROVER_ROLE,
 				"allow_self_approval": self_approval,
 			},
 		],
@@ -251,7 +251,7 @@ def set_sales_order_item_approval_defaults():
 			frappe.db.set_single_value("SRV Settings", fieldname, value)
 
 	if not frappe.db.get_single_value("SRV Settings", APPROVER_ROLE_SETTING):
-		frappe.db.set_single_value("SRV Settings", APPROVER_ROLE_SETTING, DEFAULT_APPROVER_ROLE)
+		frappe.db.set_single_value("SRV Settings", APPROVER_ROLE_SETTING, DEFAULT_SUBMITTER_ROLE)
 
 
 def ensure_workflow_states():
@@ -340,9 +340,7 @@ def sync_sales_order_item_approval_workflow():
 	if is_enabled():
 		ensure_workflow_states()
 		ensure_workflow_action_masters()
-		upsert_sales_order_item_approval_workflow(
-			get_approver_role(), is_self_approval_allowed()
-		)
+		upsert_sales_order_item_approval_workflow(get_submitter_role(), is_self_approval_allowed())
 	elif frappe.db.exists("Workflow", WORKFLOW_NAME):
 		frappe.db.set_value("Workflow", WORKFLOW_NAME, "is_active", 0)
 

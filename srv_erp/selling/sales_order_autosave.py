@@ -5,8 +5,7 @@ from datetime import datetime
 import frappe
 from frappe.desk.form.save import savedocs
 from frappe.utils import cint
-
-REVIEW_FIELD = "custom_order_sent_for_review"
+from srv_erp.selling.sales_order_item_approval import REVIEW_FIELD
 
 
 @frappe.whitelist(methods=["POST"])
@@ -24,6 +23,14 @@ def save_draft(doc, send_for_review=False, origin=None):
 	if cint(send_for_review):
 		if data.get("workflow_state") != "Pending":
 			frappe.throw(frappe._("Only Pending orders can be sent for review."))
+		from srv_erp.selling.sales_order_item_approval import (
+			has_non_srv_items,
+			user_has_sales_order_submitter_role,
+		)
+		if not user_has_sales_order_submitter_role():
+			frappe.throw(frappe._("Only users with the configured Sales Order role may send orders for review."))
+		if not has_non_srv_items(data):
+			frappe.throw(frappe._("Only non-SRV brand orders need administrator review."))
 		# This is a draft Save, never the workflow's Submit/Approve transition.
 		data[REVIEW_FIELD] = 1
 	else:

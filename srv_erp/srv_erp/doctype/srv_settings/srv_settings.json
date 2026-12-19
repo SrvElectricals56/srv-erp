@@ -121,10 +121,10 @@
   },
   {
    "depends_on": "enable_sales_order_item_approval",
-   "description": "Role allowed to approve Sales Orders that contain items not in the customer's history. Defaults to Sales Manager.",
+   "description": "Only users with this role can submit SRV brand Sales Orders or send non-SRV orders to an Administrator for review. Defaults to Sales Manager.",
    "fieldname": "sales_order_item_approver_role",
    "fieldtype": "Link",
-   "label": "Item Approval Role",
+   "label": "Sales Order Submitter Role",
    "options": "Role"
   },
   {
@@ -138,10 +138,10 @@
   {
    "default": "0",
    "depends_on": "enable_sales_order_item_approval",
-   "description": "Allow a user who created the Sales Order to approve it themselves when they also have the Item Approval Role. Keep disabled to enforce maker-checker (no self-approval).",
+   "description": "Allow an admin approver to approve a non-SRV order they created. Keep disabled to require a different approver.",
    "fieldname": "allow_sales_order_item_requester_self_approval",
    "fieldtype": "Check",
-   "label": "Allow Requester Self-Approval"
+   "label": "Allow Admin Self-Approval"
   },
   {
    "fieldname": "grid_columns_tab",

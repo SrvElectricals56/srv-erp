@@ -116,7 +116,7 @@
 		}
 	}
 
-	async function save(frm, send_for_review = false) {
+	async function save(frm, send_for_review = false, show_errors = send_for_review) {
 		if (!ready(frm, send_for_review)) return;
 		frm.__srv_autosaving = true;
 		let persisted = false;
@@ -135,7 +135,8 @@
 			const sent = JSON.stringify(payload);
 			const response = await frappe.call({
 				method: "srv_erp.selling.sales_order_autosave.save_draft",
-				args: { doc: sent, send_for_review: send_for_review ? 1 : 0, origin }, freeze: false, silent: !send_for_review,
+				args: { doc: sent, send_for_review: send_for_review ? 1 : 0, origin },
+				freeze: false, silent: !show_errors,
 			});
 			const result = response.message;
 			if (!result?.docs?.length) throw new Error("Autosave returned no document");
@@ -207,7 +208,7 @@
 			// Keep background saves quiet and the draft dirty. Submit runs the
 			// validation again and displays its messages through the normal UI.
 			frm.__srv_autosave_error = attempt;
-			if (send_for_review && !error?.responseJSON?._server_messages) {
+			if (show_errors && !error?.responseJSON?._server_messages) {
 				frappe.show_alert({
 					message: persisted
 						? __("Draft saved, but the save status could not update. Please reload the order.")
@@ -248,6 +249,51 @@
 		}
 	}
 
+	async function submit_srv_order(frm) {
+		if (frm.__srv_sending_for_review || frm.doc.docstatus !== 0) return;
+		frm.__srv_sending_for_review = true;
+		clearTimeout(frm.__srv_autosave_timer);
+		try {
+			await frm.__srv_autosave_promise;
+			await frappe.after_ajax();
+			if (!frappe.ui.form.check_mandatory(frm)) return;
+			frappe.validated = true;
+			if (frm.is_dirty()) await save(frm, false, true);
+			await frappe.after_ajax();
+			if (frm.is_dirty()) {
+				frappe.show_alert({
+					message: __("The latest order changes could not be saved. Fix the errors and submit again."),
+					indicator: "red",
+				});
+				return;
+			}
+			frappe.dom.freeze();
+			frm.selected_workflow_action = "Submit";
+			try {
+				await frm.script_manager.trigger("before_workflow_action");
+				const doc = await frappe.xcall("frappe.model.workflow.apply_workflow", {
+					doc: frm.doc,
+					action: "Submit",
+				});
+				frappe.model.sync(doc);
+				await frm.refresh();
+				await frm.script_manager.trigger("after_workflow_action");
+			} finally {
+				frm.selected_workflow_action = null;
+				frappe.dom.unfreeze();
+			}
+		} finally {
+			frm.__srv_sending_for_review = false;
+		}
+	}
+
+	async function submit_or_request_review(frm) {
+		if (frm.doc.brand_filter === "SRV") {
+			return submit_srv_order(frm);
+		}
+		return send_for_review(frm);
+	}
+
 	function setup(frm) {
 		filter_own_save_events();
 		if (frm.doc.docstatus === 0 && frm.is_new()) frm.doc[REVIEW_FIELD] = 0;
@@ -286,7 +332,11 @@
 				frm.page.hide_actions_menu();
 				const permission = frm.is_new() ? "create" : "write";
 				if (frm.save_disabled || frm.read_only || !frm.perm?.some((p) => p[permission])) return;
-				frm.page.set_primary_action(__("Submit"), () => send_for_review(frm));
+				const submitter_role = frappe.boot.srv_erp_sales_order_item_approval?.submitter_role;
+				const can_submit = frappe.session.user === "Administrator" ||
+					Boolean(submitter_role && frappe.user.has_role(submitter_role));
+				if (!can_submit) return;
+				frm.page.set_primary_action(__("Submit"), () => submit_or_request_review(frm));
 				frm.toolbar.current_status = "Submit";
 			};
 			frm.states.__srv_autosave_setup = true;

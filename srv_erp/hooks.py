@@ -307,9 +307,13 @@ doc_events = {
 		"on_trash": "srv_erp.item.variant_auto_creation.handle_brand_delete",
 	},
 	"Sales Order": {
-		"before_validate": "srv_erp.selling.sales_order_item_approval.normalize_sales_order_workflow_state",
+		"before_validate": [
+			"srv_erp.selling.sales_order_item_approval.normalize_sales_order_workflow_state",
+			"srv_erp.selling.sales_order_item_approval.mark_rejected_order_for_review",
+		],
 		"validate": [
 			"srv_erp.selling.sales_order_item_approval.validate_sales_order_item_history",
+			"srv_erp.selling.sales_order_item_approval.validate_sales_order_review_request",
 			"srv_erp.selling.sales_order_item_approval.validate_customer_approved_order_count",
 			"srv_erp.smart_dsr.api.protect_order_visit",
 			"srv_erp.selling.sales_order_discount.validate_sales_order_discounts",
