@@ -1328,9 +1328,13 @@ function sales_order_item_approval_boot() {
 	return frappe.boot.srv_erp_sales_order_item_approval || {};
 }
 
-function user_has_sales_order_approver_role() {
-	const approver_role = sales_order_item_approval_boot().approver_role;
-	return Boolean(approver_role && frappe.user.has_role(approver_role));
+function user_has_sales_order_submitter_role() {
+	const submitter_role = sales_order_item_approval_boot().submitter_role;
+	return Boolean(submitter_role && frappe.user.has_role(submitter_role));
+}
+
+function user_is_sales_order_admin() {
+	return frappe.session.user === "Administrator" || frappe.user.has_role("System Manager");
 }
 
 function user_cannot_self_approve(frm) {
@@ -1379,7 +1383,7 @@ function render_customer_approved_order_alert(frm, { toast = false } = {}) {
 		return false;
 	}
 
-	const can_approve = user_has_sales_order_approver_role();
+	const can_approve = user_is_sales_order_admin();
 	const customer_name = frappe.utils.escape_html(frm.doc.customer_name || frm.doc.customer);
 	const links_html = build_approved_order_links_html(state.orders);
 	let message;
@@ -1395,8 +1399,8 @@ function render_customer_approved_order_alert(frm, { toast = false } = {}) {
 		message = __("An approved order already exists for {0}.", [customer_name]);
 		color = "orange";
 	} else {
-		message = __("An approver with the {0} role is required for another order.", [
-			sales_order_item_approval_boot().approver_role,
+		message = __("A user with the {0} role is required to submit another order.", [
+			sales_order_item_approval_boot().submitter_role,
 		]);
 		color = "orange";
 	}
@@ -1499,16 +1503,17 @@ function refresh_sales_order_item_approval_indicator(frm) {
 	const required = items.length > 0;
 	const is_pending = frm.doc.workflow_state === "Pending";
 	const is_rejected = frm.doc.workflow_state === "Rejected";
-	if (is_pending && frm.doc.brand_filter === "SRV") {
+	if (is_pending && frm.doc.brand_filter === "SRV" && !user_has_sales_order_submitter_role()) {
+		const submitter_role = sales_order_item_approval_boot().submitter_role;
 		frm.dashboard.set_headline_alert(
-			__("SRV orders do not require non-SRV brand approval."), "blue", true
+			__("Only users with the {0} role can submit SRV Sales Orders.", [submitter_role]),
+			"orange", true
 		);
 		return;
 	}
-	if (is_pending && frm.doc.brand_filter !== "SRV" && !user_has_sales_order_approver_role()) {
-		const approver_role = sales_order_item_approval_boot().approver_role;
+	if (is_pending && frm.doc.brand_filter !== "SRV" && !user_is_sales_order_admin()) {
 		frm.dashboard.set_headline_alert(
-			__("This brand requires approval by someone with the {0} role.", [approver_role]),
+			__("This non-SRV Sales Order is waiting for Administrator review."),
 			"orange", true
 		);
 		return;

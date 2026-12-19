@@ -8,20 +8,17 @@ from srv_erp.selling.sales_order_autosave import REVIEW_FIELD, save_draft
 
 
 class TestSalesOrderDraftHandoff(TestCase):
-	def setUp(self):
-		flags = patch.object(frappe.local, "flags", frappe._dict(in_test=True), create=True)
-		flags.start()
-		self.addCleanup(flags.stop)
-
 	@patch("srv_erp.selling.sales_order_autosave.savedocs")
 	@patch("srv_erp.selling.sales_order_autosave.frappe")
-	def test_submit_for_review_only_saves_pending_draft(self, api, savedocs):
+	@patch("srv_erp.selling.sales_order_item_approval.user_has_sales_order_submitter_role", return_value=True)
+	def test_submit_for_review_only_saves_pending_draft(self, submitter, api, savedocs):
 		api.parse_json.side_effect = json.loads
 		api.local.message_log = []
 		api.response = {"docs": [{"docstatus": 0, "workflow_state": "Pending", REVIEW_FIELD: 1}]}
 		result = save_draft(json.dumps({
 			"doctype": "Sales Order", "docstatus": 0, "workflow_state": "Pending",
-			"customer": "Latest customer", "custom_sales_order_item_approved": 0,
+			"customer": "Latest customer", "brand_filter": "OEM",
+			"custom_sales_order_item_approved": 0,
 		}), "1")
 		payload, action = savedocs.call_args.args
 		payload = json.loads(payload)
@@ -32,6 +29,19 @@ class TestSalesOrderDraftHandoff(TestCase):
 		self.assertEqual(payload[REVIEW_FIELD], 1)
 		self.assertEqual(payload["customer"], "Latest customer")
 		self.assertEqual(result["docs"][0][REVIEW_FIELD], 1)
+
+	@patch("srv_erp.selling.sales_order_autosave.savedocs")
+	@patch("srv_erp.selling.sales_order_autosave.frappe")
+	@patch("srv_erp.selling.sales_order_item_approval.user_has_sales_order_submitter_role", return_value=False)
+	def test_other_roles_cannot_send_non_srv_order_for_review(self, submitter, api, savedocs):
+		api.parse_json.side_effect = json.loads
+		api.throw.side_effect = frappe.PermissionError
+		with self.assertRaises(frappe.PermissionError):
+			save_draft(json.dumps({
+				"doctype": "Sales Order", "docstatus": 0, "workflow_state": "Pending",
+				"brand_filter": "OEM",
+			}), "1")
+		savedocs.assert_not_called()
 
 	@patch("srv_erp.selling.sales_order_autosave.savedocs")
 	@patch("srv_erp.selling.sales_order_autosave.frappe")

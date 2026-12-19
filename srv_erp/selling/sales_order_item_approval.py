@@ -8,11 +8,16 @@ SALES_ORDER = "Sales Order"
 
 ENABLE_SETTING = "enable_sales_order_item_approval"
 LOOKBACK_MONTHS_SETTING = "sales_order_item_history_months"
-APPROVER_ROLE_SETTING = "sales_order_item_approver_role"
+SUBMITTER_ROLE_SETTING = "sales_order_item_approver_role"
+# Keep the old name as an alias because existing callers/tests and the stored
+# SRV Settings field use this key. The setting now selects who may submit/request.
+APPROVER_ROLE_SETTING = SUBMITTER_ROLE_SETTING
 ALLOW_FIRST_ORDER_SETTING = "allow_first_sales_order_without_history"
 ALLOW_SELF_APPROVAL_SETTING = "allow_sales_order_item_requester_self_approval"
 DEFAULT_LOOKBACK_MONTHS = 12
-DEFAULT_APPROVER_ROLE = "Sales Manager"
+DEFAULT_SUBMITTER_ROLE = "Sales Manager"
+DEFAULT_APPROVER_ROLE = DEFAULT_SUBMITTER_ROLE
+ADMIN_APPROVER_ROLE = "System Manager"
 
 # Per-row truth: does this Sales Order Item need approval because the customer
 # has not bought it within the history window?
@@ -28,12 +33,12 @@ APPROVAL_SUMMARY_FIELD = "custom_item_approval_summary"
 # Derived count of open Approved Sales Orders for the customer.
 CUSTOMER_APPROVED_ORDER_COUNT_FIELD = "custom_customer_approved_order_count"
 MAX_APPROVED_ORDERS_PER_CUSTOMER = 2
+REVIEW_FIELD = "custom_order_sent_for_review"
 
 SALES_ORDER_ITEM = "Sales Order Item"
 
 WORKFLOW_STATE_FIELD = "workflow_state"
 WORKFLOW_NAME = "Sales Order Item Approval"
-REQUESTER_ROLE = "Sales User"
 
 STATE_PENDING = "Pending"
 STATE_APPROVED = "Approved"
@@ -47,18 +52,40 @@ ACTION_CANCEL = "Cancel"
 ACTION_SUBMIT = "Submit"
 
 
-def user_has_sales_order_approver_role(user=None) -> bool:
-	"""Check whether a user has the configured Sales Order approver role."""
+def get_submitter_role() -> str:
+	return frappe.db.get_single_value("SRV Settings", SUBMITTER_ROLE_SETTING) or DEFAULT_SUBMITTER_ROLE
+
+
+def user_has_sales_order_submitter_role(user=None) -> bool:
+	"""Check whether a user has the configured Sales Order submitter role."""
 	user = user or frappe.session.user
-	return get_approver_role() in frappe.get_roles(user)
+	return user == "Administrator" or get_submitter_role() in frappe.get_roles(user)
+
+
+def user_is_sales_order_admin(user=None) -> bool:
+	user = user or frappe.session.user
+	return user == "Administrator" or ADMIN_APPROVER_ROLE in frappe.get_roles(user)
+
+
+def has_non_srv_items(doc) -> bool:
+	return doc.get("brand_filter") != "SRV"
 
 
 def validate_sales_order_brand_approval(doc, method=None):
-	"""Only the configured approver role may submit non-SRV brand orders."""
-	if doc.get("brand_filter") != "SRV" and not user_has_sales_order_approver_role():
+	"""Require the configured role for SRV submit; admins submit approved OEM orders."""
+	if has_non_srv_items(doc):
+		if user_is_sales_order_admin():
+			return
 		frappe.throw(
-			_("Sales Orders for brands other than SRV require the {0} role.").format(
-				frappe.bold(get_approver_role())
+			_("Non-SRV Sales Orders must be approved by a user with the {0} role.").format(
+				frappe.bold(ADMIN_APPROVER_ROLE)
+			),
+			frappe.PermissionError,
+		)
+	if not user_has_sales_order_submitter_role():
+		frappe.throw(
+			_("Only users with the {0} role may submit SRV Sales Orders.").format(
+				frappe.bold(get_submitter_role())
 			),
 			frappe.PermissionError,
 		)
@@ -121,10 +148,12 @@ def validate_customer_approved_order_limit(doc, method=None):
 			frappe.ValidationError,
 		)
 
-	if count >= 1 and not user_has_sales_order_approver_role():
+	if count >= 1 and not (
+		user_has_sales_order_submitter_role() or user_is_sales_order_admin()
+	):
 		frappe.throw(
-			_("An existing approved order requires the {0} role to approve another order.").format(
-				frappe.bold(get_approver_role())
+			_("An existing approved order requires the {0} role to submit another order.").format(
+				frappe.bold(get_submitter_role())
 			),
 			frappe.PermissionError,
 		)
@@ -158,7 +187,7 @@ def get_customer_approved_order_status(
 		)
 
 	is_admin = frappe.session.user == "Administrator"
-	can_approve = user_has_sales_order_approver_role()
+	can_approve = user_is_sales_order_admin()
 	visible_orders = []
 	for row in existing:
 		if can_approve or frappe.has_permission(SALES_ORDER, "read", doc=row["name"]):
@@ -202,12 +231,14 @@ def add_sales_order_item_approval_to_boot(bootinfo):
 	bootinfo.srv_erp_sales_order_item_approval = {
 		"enabled": is_enabled(),
 		"allow_self_approval": is_self_approval_allowed(),
-		"approver_role": get_approver_role(),
+		"submitter_role": get_submitter_role(),
+		"approver_role": ADMIN_APPROVER_ROLE,
 	}
 
 
 def get_approver_role() -> str:
-	return frappe.db.get_single_value("SRV Settings", APPROVER_ROLE_SETTING) or DEFAULT_APPROVER_ROLE
+	"""Compatibility helper; workflow approvals are reserved for admins."""
+	return ADMIN_APPROVER_ROLE
 
 
 def customer_has_order_history(customer: str) -> bool:
@@ -265,7 +296,7 @@ def get_items_requiring_approval(doc) -> list[str]:
 
 def requires_item_approval(doc) -> bool:
 	"""Whether the customer-history gate applies to this document at all."""
-	if doc.get("brand_filter") == "SRV":
+	if not has_non_srv_items(doc):
 		return False
 	if not is_enabled():
 		return False
@@ -405,6 +436,32 @@ def validate_sales_order_item_history(doc, method=None):
 	# Derived scalar for the workflow condition; source of truth is the child rows.
 	doc.set(APPROVAL_REQUIRED_FIELD, 1 if required else 0)
 	doc.set(APPROVAL_SUMMARY_FIELD, build_approval_summary(required))
+
+
+def validate_sales_order_review_request(doc, method=None):
+	previous = doc.get_doc_before_save()
+	was_sent_for_review = previous and cint(previous.get(REVIEW_FIELD))
+	if not cint(doc.get(REVIEW_FIELD)) or was_sent_for_review:
+		return
+	if not has_non_srv_items(doc):
+		frappe.throw(_("SRV Sales Orders should be submitted directly, not sent for administrator review."))
+	if not user_has_sales_order_submitter_role():
+		frappe.throw(
+			_("Only users with the configured Sales Order role may send orders for review."),
+			frappe.PermissionError,
+		)
+
+
+def mark_rejected_order_for_review(doc, method=None):
+	"""Treat the explicit rejected-to-pending workflow action as a fresh handoff."""
+	previous = doc.get_doc_before_save()
+	if (
+		previous
+		and previous.get(WORKFLOW_STATE_FIELD) == STATE_REJECTED
+		and doc.get(WORKFLOW_STATE_FIELD) == STATE_PENDING
+		and has_non_srv_items(doc)
+	):
+		doc.set(REVIEW_FIELD, 1)
 
 
 def build_approval_summary(required_items: list[str]) -> str:
