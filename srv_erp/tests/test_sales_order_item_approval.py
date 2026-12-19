@@ -303,19 +303,26 @@ class TestSalesOrderItemApproval(TestCase):
 class TestSalesOrderBrandApproval(TestCase):
 	@patch("srv_erp.selling.sales_order_item_approval._", side_effect=lambda value: value)
 	@patch("srv_erp.selling.sales_order_item_approval.frappe")
-	def test_other_brands_cannot_bypass_approval_with_item_flag(self, mocked, translate):
+	def test_non_approver_cannot_submit_other_brands(self, mocked, translate):
 		mocked.throw.side_effect = frappe.PermissionError
-		for user in ("sales@example.test", "manager@example.test"):
-			mocked.session.user = user
-			with self.subTest(user=user), self.assertRaises(frappe.PermissionError):
-				validate_sales_order_brand_approval(FakeDoc(
-					brand_filter="Other Brand", custom_sales_order_item_approved=1,
-				))
+		mocked.bold.side_effect = lambda value: value
+		mocked.db.get_single_value.return_value = "Sales Manager"
+		mocked.get_roles.return_value = ["Sales User"]
+		mocked.session.user = "sales@example.test"
+
+		with self.assertRaises(frappe.PermissionError):
+			validate_sales_order_brand_approval(FakeDoc(
+				brand_filter="Other Brand", custom_sales_order_item_approved=1,
+			))
 
 	@patch("srv_erp.selling.sales_order_item_approval.frappe")
-	def test_administrator_can_submit_other_brands(self, mocked):
-		mocked.session.user = "Administrator"
+	def test_user_with_configured_role_can_submit_other_brands(self, mocked):
+		mocked.db.get_single_value.return_value = "Item Manager"
+		mocked.get_roles.return_value = ["Sales User", "Item Manager"]
+		mocked.session.user = "manager@example.test"
+
 		validate_sales_order_brand_approval(FakeDoc(brand_filter="Other Brand"))
+
 		mocked.throw.assert_not_called()
 
 	@patch("srv_erp.selling.sales_order_item_approval.frappe")
@@ -367,17 +374,26 @@ class TestSalesOrderItemApprovalWorkflowDefinition(TestCase):
 				(STATE_APPROVED, ACTION_CANCEL),
 			},
 		)
+		role_by_user = {
+			"sales@example.test": {REQUESTER_ROLE},
+			"manager@example.test": {"Sales Manager"},
+			"other@example.test": {REQUESTER_ROLE},
+			"Administrator": {REQUESTER_ROLE, "Sales Manager"},
+		}
 		for brand, user, actions in (
 			("SRV", "sales@example.test", {ACTION_SUBMIT}),
 			("SRV", "Administrator", {ACTION_SUBMIT}),
 			("Other Brand", "sales@example.test", set()),
-			("Other Brand", "manager@example.test", set()),
+			("Other Brand", "manager@example.test", {ACTION_APPROVE, ACTION_REJECT}),
+			("Other Brand", "other@example.test", set()),
 			("Other Brand", "Administrator", {ACTION_APPROVE, ACTION_REJECT}),
 		):
 			with self.subTest(brand=brand, user=user):
 				available = {
 					t["action"] for t in workflow["transitions"]
-					if t["state"] == STATE_PENDING and frappe.safe_eval(
+					if t["state"] == STATE_PENDING
+					and t["allowed"] in role_by_user[user]
+					and frappe.safe_eval(
 						t.get("condition") or "True",
 						{"frappe": frappe._dict(session=frappe._dict(user=user))},
 						{"doc": frappe._dict(brand_filter=brand)},
@@ -391,14 +407,22 @@ class TestSalesOrderItemApprovalWorkflowDefinition(TestCase):
 
 	def test_workflow_routes_approval_when_customer_has_approved_orders(self):
 		workflow = build_sales_order_item_approval_workflow("Sales Manager")
+		role_by_user = {
+			"sales@example.test": {REQUESTER_ROLE},
+			"manager@example.test": {"Sales Manager"},
+			"Administrator": {REQUESTER_ROLE, "Sales Manager"},
+		}
 		cases = (
 			("SRV", 1, "sales@example.test", set()),
-			("SRV", 1, "manager@example.test", set()),
+			("SRV", 1, "manager@example.test", {ACTION_APPROVE, ACTION_REJECT}),
 			("SRV", 1, "Administrator", {ACTION_APPROVE, ACTION_REJECT}),
 			("Other Brand", 1, "sales@example.test", set()),
+			("Other Brand", 1, "manager@example.test", {ACTION_APPROVE, ACTION_REJECT}),
 			("Other Brand", 1, "Administrator", {ACTION_APPROVE, ACTION_REJECT}),
 			("SRV", 2, "sales@example.test", set()),
+			("SRV", 2, "manager@example.test", {ACTION_REJECT}),
 			("SRV", 2, "Administrator", {ACTION_REJECT}),
+			("Other Brand", 2, "manager@example.test", {ACTION_REJECT}),
 			("Other Brand", 2, "Administrator", {ACTION_REJECT}),
 		)
 		for brand, approved_count, user, actions in cases:
@@ -407,6 +431,7 @@ class TestSalesOrderItemApprovalWorkflowDefinition(TestCase):
 					t["action"]
 					for t in workflow["transitions"]
 					if t["state"] == STATE_PENDING
+					and t["allowed"] in role_by_user[user]
 					and frappe.safe_eval(
 						t.get("condition") or "True",
 						{"frappe": frappe._dict(session=frappe._dict(user=user))},
@@ -869,23 +894,28 @@ class TestCustomerApprovedOrderLimit(TestCase):
 	@patch("srv_erp.selling.sales_order_item_approval._", side_effect=lambda value: value)
 	@patch("srv_erp.selling.sales_order_item_approval.get_customer_approved_orders")
 	@patch("srv_erp.selling.sales_order_item_approval.frappe")
-	def test_one_existing_approved_order_blocks_non_admin_and_allows_admin(
+	def test_one_existing_approved_order_requires_configured_role(
 		self, frappe_mock, get_orders, _translate
 	):
 		get_orders.return_value = [{"name": "SAL-ORD-1"}]
 		frappe_mock.throw.side_effect = frappe.PermissionError
+		frappe_mock.bold.side_effect = lambda value: value
+		frappe_mock.db.get_single_value.return_value = "Sales Manager"
+		frappe_mock.get_roles.side_effect = lambda user: (
+			["Sales Manager"] if user in ("manager@example.test", "Administrator") else ["Sales User"]
+		)
 		doc = FakeDoc(name="SAL-ORD-2", customer="CUST-1")
 
-		for user in ("sales@example.test", "manager@example.test"):
-			frappe_mock.session.user = user
-			with self.subTest(user=user), self.assertRaises(frappe.PermissionError):
-				validate_customer_approved_order_limit(doc)
-		self.assertIn(
-			"Cannot create more than one order for customer. Admin must approve the order",
-			frappe_mock.throw.call_args.args[0],
-		)
+		frappe_mock.session.user = "sales@example.test"
+		with self.assertRaises(frappe.PermissionError):
+			validate_customer_approved_order_limit(doc)
+		self.assertIn("Sales Manager", frappe_mock.throw.call_args.args[0])
 
 		frappe_mock.throw.reset_mock()
+		frappe_mock.session.user = "manager@example.test"
+		validate_customer_approved_order_limit(doc)
+		frappe_mock.throw.assert_not_called()
+
 		frappe_mock.session.user = "Administrator"
 		validate_customer_approved_order_limit(doc)
 		frappe_mock.throw.assert_not_called()
@@ -911,6 +941,8 @@ class TestCustomerApprovedOrderLimit(TestCase):
 	def test_status_endpoint_syncs_stale_draft_count_and_returns_links(self, frappe_mock, get_orders):
 		frappe_mock.session.user = "Administrator"
 		frappe_mock.has_permission.return_value = True
+		frappe_mock.get_roles.return_value = ["Sales Manager"]
+		frappe_mock.db.get_single_value.return_value = "Sales Manager"
 		frappe_mock.db.exists.return_value = True
 		frappe_mock.db.has_column.return_value = True
 		frappe_mock.db.get_value.side_effect = [0, 0]
@@ -920,6 +952,7 @@ class TestCustomerApprovedOrderLimit(TestCase):
 
 		self.assertEqual(result["count"], 1)
 		self.assertTrue(result["is_admin"])
+		self.assertTrue(result["can_approve"])
 		self.assertEqual(result["orders"][0]["name"], "SAL-ORD-1")
 		frappe_mock.db.set_value.assert_called_once_with(
 			"Sales Order",

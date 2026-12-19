@@ -1328,6 +1328,11 @@ function sales_order_item_approval_boot() {
 	return frappe.boot.srv_erp_sales_order_item_approval || {};
 }
 
+function user_has_sales_order_approver_role() {
+	const approver_role = sales_order_item_approval_boot().approver_role;
+	return Boolean(approver_role && frappe.user.has_role(approver_role));
+}
+
 function user_cannot_self_approve(frm) {
 	const boot = sales_order_item_approval_boot();
 	if (boot.allow_self_approval) {
@@ -1374,7 +1379,7 @@ function render_customer_approved_order_alert(frm, { toast = false } = {}) {
 		return false;
 	}
 
-	const is_admin = frappe?.session?.user === "Administrator";
+	const can_approve = user_has_sales_order_approver_role();
 	const customer_name = frappe.utils.escape_html(frm.doc.customer_name || frm.doc.customer);
 	const links_html = build_approved_order_links_html(state.orders);
 	let message;
@@ -1386,11 +1391,13 @@ function render_customer_approved_order_alert(frm, { toast = false } = {}) {
 			[customer_name]
 		);
 		color = "red";
-	} else if (is_admin) {
-		message = __("Already Approved order exist for {0}", [customer_name]);
+	} else if (can_approve) {
+		message = __("An approved order already exists for {0}.", [customer_name]);
 		color = "orange";
 	} else {
-		message = __("Cannot create more than one order for customer. Admin must approve the order");
+		message = __("An approver with the {0} role is required for another order.", [
+			sales_order_item_approval_boot().approver_role,
+		]);
 		color = "orange";
 	}
 
@@ -1494,13 +1501,14 @@ function refresh_sales_order_item_approval_indicator(frm) {
 	const is_rejected = frm.doc.workflow_state === "Rejected";
 	if (is_pending && frm.doc.brand_filter === "SRV") {
 		frm.dashboard.set_headline_alert(
-			__("SRV orders can be submitted without Administrator approval."), "blue", true
+			__("SRV orders do not require non-SRV brand approval."), "blue", true
 		);
 		return;
 	}
-	if (is_pending && frm.doc.brand_filter && frappe.session.user !== "Administrator") {
+	if (is_pending && frm.doc.brand_filter !== "SRV" && !user_has_sales_order_approver_role()) {
+		const approver_role = sales_order_item_approval_boot().approver_role;
 		frm.dashboard.set_headline_alert(
-			__("This brand requires approval by Administrator before the Sales Order can be submitted."),
+			__("This brand requires approval by someone with the {0} role.", [approver_role]),
 			"orange", true
 		);
 		return;
