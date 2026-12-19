@@ -1,3 +1,5 @@
+from types import SimpleNamespace
+
 import frappe
 from erpnext.controllers.stock_controller import StockController
 from erpnext.stock.doctype.delivery_note.delivery_note import DeliveryNote
@@ -6,22 +8,63 @@ from frappe.utils import cint, flt
 
 class DeliveryUOMMixin:
 	def validate_uom_is_integer(self, uom_field, qty_fields, child_dt=None):
-		if self.is_return or uom_field != "uom" or qty_fields != "qty":
+		if self.is_return:
 			return super().validate_uom_is_integer(uom_field, qty_fields, child_dt)
-		from types import SimpleNamespace
 
-		from erpnext.utilities.transaction_base import validate_uom_is_integer
+		# Keep the existing behavior for other DocTypes.
+		if self.doctype != "Delivery Note":
+			if uom_field != "uom" or qty_fields != "qty":
+				return super().validate_uom_is_integer(uom_field, qty_fields, child_dt)
 
-		# Fractional packages are allowed; whole-number stock UOM rules still apply.
-		rows = [
-			row
-			for row in self.get_all_children(parenttype=child_dt)
-			if row.get("uom") == row.get("stock_uom")
-			or (self.doctype == "Sales Invoice" and not row.get("dn_detail"))
-		]
-		validate_uom_is_integer(
-			SimpleNamespace(get_all_children=lambda parenttype=None: rows), uom_field, qty_fields, child_dt
-		)
+			from erpnext.utilities.transaction_base import validate_uom_is_integer
+
+			rows = [
+				row
+				for row in self.get_all_children(parenttype=child_dt)
+				if row.get("uom") == row.get("stock_uom")
+				or (self.doctype == "Sales Invoice" and not row.get("dn_detail"))
+			]
+			return validate_uom_is_integer(
+				SimpleNamespace(get_all_children=lambda parenttype=None: rows),
+				uom_field,
+				qty_fields,
+				child_dt,
+			)
+
+		if uom_field not in ("uom", "stock_uom"):
+			return super().validate_uom_is_integer(uom_field, qty_fields, child_dt)
+
+		# Fractional package quantities are allowed; whole-number UOM rules still apply.
+		rows = self.get_all_children(parenttype=child_dt)
+		if uom_field == "uom":
+			rows = [row for row in rows if row.get("uom") == row.get("stock_uom")]
+
+		qty_fields = [qty_fields] if isinstance(qty_fields, str) else qty_fields
+		uoms = {row.get(uom_field) for row in rows if row.get(uom_field)}
+		if not uoms:
+			return
+
+		whole_number_uoms = {
+			row[0]
+			for row in frappe.db.get_values(
+				"UOM",
+				filters={"name": ("in", list(uoms)), "must_be_whole_number": 1},
+				fieldname="name",
+				cache=False,
+			)
+		}
+
+		for row in rows:
+			if row.get(uom_field) not in whole_number_uoms:
+				continue
+			for fieldname in qty_fields:
+				qty = row.get(fieldname)
+				if qty and flt(qty, row.precision(fieldname)) != cint(qty):
+					frappe.throw(
+						frappe._(
+							"Row {1}: Quantity ({0}) cannot be a fraction. To allow this, disable '{2}' in UOM {3}."
+						).format(qty, row.idx, frappe._("Must be Whole Number"), row.get(uom_field))
+					)
 
 	def validate_rate_with_reference_doc(self, ref_details):
 		for reference in ref_details:

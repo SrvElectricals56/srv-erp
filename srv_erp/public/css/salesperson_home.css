@@ -44,3 +44,5 @@
 .salesperson-reward-dialog .modal-dialog { width: calc(100% - 32px); max-width: 1400px; }
 .salesperson-reward-image { overflow-x: auto; }
 .salesperson-reward-image img { display: block; width: 100%; min-width: 1000px; height: auto; }
+
+.salesperson-home [data-metric][hidden], .salesperson-home .salesperson-balance-mask[hidden] { display: none !important; }

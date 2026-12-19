@@ -10,7 +10,11 @@ from srv_erp.smart_dsr import admin
 
 class TestPanelProfileScope(unittest.TestCase):
 	def test_user_scope_uses_profile_not_roles(self):
-		with patch.object(frappe, "get_all", return_value=["sales-user"]) as query:
+		# Exercise profile filtering without the separate administrator self-inclusion rule.
+		with (
+			patch.object(admin, "can_override_duty", return_value=False),
+			patch.object(frappe, "get_all", return_value=["sales-user"]) as query,
+		):
 			self.assertEqual(admin.visible_accounts(), ["sales-user"])
 			self.assertEqual(
 				query.call_args.kwargs["filters"]["role_profile_name"],

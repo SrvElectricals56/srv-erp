@@ -3,8 +3,19 @@ frappe.provide("srv_erp.item");
 
 srv_erp.item.toggle_variant_item_group = function (frm) {
 	const is_variant = Boolean(frm.doc.variant_of);
+	const is_uom_administrator =
+		frappe.session.user === "Administrator" || frappe.user.has_role("System Manager");
+
 	frm.set_df_property("item_group", "read_only", is_variant ? 1 : 0);
-	frm.set_df_property("uoms", "read_only", is_variant ? 1 : 0);
+	frm.set_df_property("uoms", "read_only", is_variant && !is_uom_administrator ? 1 : 0);
+
+	if (is_variant && is_uom_administrator && !frappe.user.has_role("Item Manager")) {
+		frm.fields.forEach((field) => {
+			if (field.df.fieldname && field.df.fieldname !== "uoms") {
+				frm.set_df_property(field.df.fieldname, "read_only", 1);
+			}
+		});
+	}
 };
 
 frappe.ui.form.on("Item", {
@@ -31,6 +42,22 @@ frappe.ui.form.on("Item", {
 		}
 	},
 	variant_of: srv_erp.item.toggle_variant_item_group,
+});
+
+// Keep one clearly selected default UOM for each Item.
+frappe.ui.form.on("UOM Conversion Detail", {
+	is_default_uom(frm, cdt, cdn) {
+		const row = frappe.get_doc(cdt, cdn);
+		if (!row.is_default_uom) return;
+
+		const another_default_exists = (frm.doc.uoms || []).some(
+			(other_row) => other_row.name !== row.name && other_row.is_default_uom
+		);
+		if (another_default_exists) {
+			frappe.model.set_value(cdt, cdn, "is_default_uom", 0);
+			frappe.msgprint(__("Please select only one Default UOM."));
+		}
+	},
 });
 
 frappe.ui.form.on("Item", {

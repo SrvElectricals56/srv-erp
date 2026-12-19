@@ -37,7 +37,7 @@
    "fieldname": "schedule",
    "fieldtype": "Data",
    "label": "Production Schedule",
-   "reqd": 1,
+   "reqd": 0,
    "read_only": 1,
    "in_list_view": 1,
    "in_standard_filter": 1
@@ -55,7 +55,7 @@
    "fieldtype": "Link",
    "label": "Supervisor",
    "options": "User",
-   "read_only": 1,
+   "read_only": 0,
    "reqd": 1
   },
   {

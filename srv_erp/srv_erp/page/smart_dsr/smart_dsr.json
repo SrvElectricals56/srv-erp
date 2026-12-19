@@ -4,8 +4,11 @@
  "name": "smart-dsr",
  "page_name": "smart-dsr",
  "roles": [
+  {"role": "Smart DSR"},
   {"role": "Sales Person"},
-  {"role": "Sales Manager"}
+  {"role": "Sales Manager"},
+  {"role": "Smart DSR Administrator"},
+  {"role": "Smart DSR Financial Administrator"}
  ],
  "standard": "Yes",
  "title": "Smart DSR"

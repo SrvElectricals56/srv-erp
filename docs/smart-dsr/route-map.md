@@ -1,16 +1,9 @@
-# Administrator route map
+# Smart DSR Google route map
 
-Open **Smart DSR Administrator → Duty Records → View / Manage → Travelled Route**. Linked Smart DSR records also show this map in their duty detail window.
+Both Smart DSR and Smart DSR Admin request Google road routes through the shared, authorized duty-route service. The map displays Google geometry and road KM; long GPS gaps remain estimated travel. Backend credentials stay in DSR Settings Password storage and are never returned to browsers.
 
-The map shows all retained GPS points from Duty ON through Duty OFF, rather than only the first page of the GPS audit table. The scoped administrator endpoint restricts both the duty and its GPS/visit records to the existing report permissions.
+The server updates active duties every 12 minutes, even with no route view open. Open a duty route to calculate on demand, or use **Calculate road KM**. Active route views also update every 12 minutes. Every routing batch counts against the server's Redis daily limiter. Incomplete/error results show unavailable KM. Multiple independent ERP servers need a shared quota Redis database for a combined limit.
 
-- Blue lines: verified GPS travel.
-- Dashed orange lines: approximate observed travel.
-- Grey markers: gaps, implausible jumps or very imprecise readings. These intervals are not joined.
-- Green marker: first recorded location.
-- Purple markers: dealer visits; click for the dealer and arrival/departure times.
-- Blue/red final marker: latest location on an active duty / last recorded location on an ended duty.
+GPS recording, accuracy checks, gap events, dealer locations and odometer evidence remain. At Duty OFF, complete Google journey KM determines fuel reimbursement. The duty retains its accounting distance; a Fuel Reimbursement expense and cash ledger deduction update the same duty and linked DSR. Retries do not deduct twice. Google failure blocks settlement with a retry message; historical finalized records are not recalculated.
 
-Use **Show Full Route** to reset the viewport or **Refresh Route** to update manually. Active duties refresh automatically every 30 seconds while the detail window remains open. Closing the window releases the map and its refresh timer. Duties without retained GPS readings show an empty-route message.
-
-The map uses the locally packaged Leaflet library and attributed OpenStreetMap background tiles. Background tiles need network access. Popup text is rendered as text, not HTML. The route connects observed locations; it does not reconstruct exact roads or invent missing tracking. Map rendering does not change verified distance, fuel reimbursement or reward calculations.
+See [Google setup, limiter configuration and activation](road-routing.md).

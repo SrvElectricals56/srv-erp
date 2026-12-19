@@ -1,206 +1,78 @@
 const { chromium } = require("playwright");
-const fs = require("fs");
+const fs = require("node:fs");
+const path = require("node:path");
 const assert = require("node:assert/strict");
+
 (async () => {
-  const browser = await chromium.launch({
-    headless: true,
-    args: ["--no-sandbox"],
-  });
-  const page = await browser.newPage();
-  const path = require("path");
-  const root = path.resolve(__dirname, "../srv_erp/public/smart_dsr") + "/";
-  const leaflet =
-    path.resolve(__dirname, "../../frappe/frappe/public/js/lib/leaflet") + "/";
-  let empty = false,
-    requests = 0;
-  const errors = [];
-  page.on("pageerror", (e) => errors.push(e.message));
-  const record = {
-    doctype: "DSR Duty Session",
-    name: "test-duty",
-    account: "sales@test.invalid",
-    status: "Active",
-    vehicle_number: "PB31AB1234",
-    verified_km: 2,
-    estimated_km: 2.5,
-  };
-  const points = [
-    {
-      latitude: 28,
-      longitude: 77,
-      accuracy: 5,
-      captured_at: "2026-11-17T09:00:00+05:30",
-      verified: 1,
-    },
-    {
-      latitude: 28.005,
-      longitude: 77.005,
-      accuracy: 5,
-      captured_at: "2026-11-17T09:01:00+05:30",
-      verified: 1,
-    },
-    {
-      latitude: 28.01,
-      longitude: 77.01,
-      accuracy: 200,
-      captured_at: "2026-11-17T09:11:00+05:30",
-      verified: 0,
-    },
-    {
-      latitude: 28.015,
-      longitude: 77.015,
-      accuracy: 200,
-      captured_at: "2026-11-17T09:12:00+05:30",
-      verified: 0,
-    },
-  ];
-  await page.route("**/api/method/**", (r) => {
-    let result = {};
-    const method = r.request().url().split(".").pop();
-    if (method === "bootstrap")
-      result = {
-        user: "Administrator",
-        today: "2026-11-17",
-        users: [],
-        currency: "INR",
-      };
-    if (method === "list_records") result = { rows: [record], total: 1 };
-    if (method === "details") result = { record };
-    if (method === "duty_route") {
-      requests++;
-      result = {
-        ...record,
-        duty: "test-duty",
-        points: empty ? [] : points,
-        segments: empty
-          ? []
-          : [
-              {
-                kind: "verified",
-                coordinates: [
-                  [28, 77],
-                  [28.005, 77.005],
-                ],
-              },
-              {
-                kind: "approximate",
-                coordinates: [
-                  [28.01, 77.01],
-                  [28.015, 77.015],
-                ],
-              },
-            ],
-        gaps: empty
-          ? []
-          : [
-              {
-                latitude: 28.01,
-                longitude: 77.01,
-                reason: "Tracking gap",
-                from: points[1].captured_at,
-                to: points[2].captured_at,
-              },
-            ],
-        visits: empty
-          ? []
-          : [
-              {
-                customer: 'Dealer <img src=x onerror="window.hacked=1">',
-                latitude: 28.005,
-                longitude: 77.005,
-                status: "Completed",
-              },
-            ],
-      };
-    }
-    return r.fulfill({ json: { message: result } });
-  });
-  await page.route("https://tile.openstreetmap.org/**", (r) =>
-    r.fulfill({
-      status: 200,
-      contentType: "image/png",
-      body: Buffer.from(
-        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aX1sAAAAASUVORK5CYII=",
-        "base64"
-      ),
-    })
-  );
-  const observe = `window.routeLines=[];const orig=L.polyline;L.polyline=(coords,options)=>{window.routeLines.push({coords,options});return orig(coords,options)};`;
-  await page.route("**/route-admin", (r) =>
-    r.fulfill({
-      contentType: "text/html",
-      body: `<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${fs.readFileSync(
-        leaflet + "leaflet.css",
-        "utf8"
-      )}${fs.readFileSync(
-        root + "admin.css",
-        "utf8"
-      )}</style></head><body><div id="dsr-admin"></div><script>window.dsr_admin_csrf='test'</script><script>${fs.readFileSync(
-        leaflet + "leaflet.js",
-        "utf8"
-      )}</script><script>${observe}</script><script>${fs.readFileSync(
-        root + "route-map.js",
-        "utf8"
-      )}</script><script>${fs.readFileSync(
-        root + "admin.js",
-        "utf8"
-      )}</script></body></html>`,
-    })
-  );
-  for (const width of [1440, 390]) {
-    await page.setViewportSize({ width, height: 1000 });
-    await page.goto("http://127.0.0.1:8001/route-admin#duties");
-    await page.reload();
-    await page
-      .getByRole("button", { name: "View Details", exact: true })
-      .click();
-    await page.getByText(/4 GPS points/).waitFor();
-    assert.equal(await page.locator(".leaflet-container").count(), 1);
-    assert.equal(await page.evaluate(() => window.routeLines.length), 2);
-    assert.equal(
-      await page.evaluate(() => window.routeLines[0].options.color),
-      "#2563eb"
-    );
-    assert.equal(
-      await page.evaluate(() => window.routeLines[1].options.dashArray),
-      "7 7"
-    );
-    assert.equal(await page.evaluate(() => window.hacked), undefined);
-    assert.equal(
-      await page.evaluate(
-        () => document.documentElement.scrollWidth <= innerWidth
-      ),
-      true
-    );
-    await page
-      .getByRole("button", { name: "Show Full Route", exact: true })
-      .click();
-    const before = requests;
-    await page
-      .getByRole("button", { name: "Refresh Route", exact: true })
-      .click();
-    await page.waitForFunction(
-      () => !document.querySelector("[data-route-refresh]").disabled
-    );
-    assert(requests > before);
-    await page.screenshot({
-      path: `/tmp/smart-dsr-screenshots/route-${width}.png`,
+  const browser = await chromium.launch({ headless: true, args: ["--no-sandbox"] });
+  try {
+    const page = await browser.newPage();
+    const errors = [], external = [];
+    let routeReady = false;
+    await page.addInitScript(() => {
+      window.googlePaths = [];
+      class Item { constructor(options) { if (options?.path) window.googlePaths.push(options.path); } setMap() {} fitBounds() {} }
+      window.google = {maps: {Map: Item, Polyline: Item, Marker: Item, LatLngBounds: class {extend() {}}}};
     });
-    await page.getByRole("button", { name: "Close", exact: true }).click();
-    await page.waitForFunction(
-      () => document.querySelectorAll(".leaflet-map-pane").length === 0
-    );
+    page.on("pageerror", (error) => errors.push(error.message));
+    page.on("request", (request) => {
+      if (new URL(request.url()).hostname !== "127.0.0.1") external.push(request.url());
+    });
+    const assets = path.resolve(__dirname, "../srv_erp/public/smart_dsr");
+    const read = (name) => fs.readFileSync(path.join(assets, name), "utf8");
+    const duty = {
+      doctype: "DSR Duty Session", name: "duty", account: "sales", status: "Closed",
+      work_date: "2026-12-15", started_at: "2026-12-15T09:00:00+05:30", ended_at: "2026-12-15T10:00:00+05:30",
+      verified_km: 2, estimated_km: 99, total_km: null, route_status: "awaiting_google", distance_source: null,
+      vehicle_number: "PB31AB1234", opening_balance: 0, closing_balance: 0,
+    };
+    await page.route("**/api/method/**", (request) => {
+      const method = request.request().url().split(".").pop();
+      let result = {};
+      if (method === "bootstrap") result = {
+        user: "sales", account: "sales", employee_name: "Salesperson", configured: true, vehicles: [], territories: [], duties: [duty],
+        current: { duty, activities: [], expenses: [], collections: [], breaks: [], fuel_reimbursement: 16 }, currency: "INR", today: "2026-12-15", users: [],
+      };
+      if (method === "list_records") result = { rows: [duty], total: 1 };
+      if (method === "details") result = { record: duty };
+      if (method === "duty_route") result = { ...duty, duty: duty.name, points: [{latitude: 28, longitude: 77, accuracy: 5}], visits: [], gaps: [], route_message: "Save both Google API keys in DSR Settings.", ...(routeReady ? {total_km: 42, route_status: "ready", distance_source: "Google road estimate", maps_browser_key: "test-browser-key", segments: [{coordinates: [[28,77],[28.1,77.05],[28.3,77]]}]} : {}) };
+      return request.fulfill({ json: { message: result } });
+    });
+    for (const kind of ["user", "admin"]) {
+      await page.route(`**/route-prep-${kind}`, (request) => request.fulfill({ contentType: "text/html", body: `<!doctype html><html><head><meta charset="utf-8"><style>${read(kind === "user" ? "app.css" : "admin.css")}</style><style>${read("route-map.css")}</style></head><body><div id="${kind === "user" ? "smart-dsr" : "dsr-admin"}"></div><script>window.smart_dsr_user='sales';window.smart_dsr_csrf='test';window.dsr_admin_csrf='test';</script><script>${read("route-map.js")}</script><script>${read(kind === "user" ? "app.js" : "admin.js")}</script></body></html>` }));
+      for (const width of [1440, 390]) {
+        await page.setViewportSize({ width, height: 1000 });
+        await page.goto(`http://127.0.0.1:8001/route-prep-${kind}${kind === "admin" ? "#duties" : ""}`);
+        await page.reload();
+        if (kind === "admin") await page.getByRole("button", { name: "View Details", exact: true }).click();
+        await page.getByText("Save both Google API keys in DSR Settings.").waitFor();
+        await page.getByText("1 GPS readings · Verified GPS: 2.00 KM").waitFor();
+        assert.equal(await page.locator("[data-route-map]").isVisible(), false);
+        if (kind === "user") {
+          assert.equal(await page.locator(".metric strong").nth(2).innerText(), "—", "GPS estimates must not become Google road KM");
+          assert.match(await page.locator("[data-fuel-cost]").innerText(), /16/);
+        } else {
+          assert.equal(await page.locator(".duty-records-table tbody .duty-numeric").first().innerText(), "—");
+          assert.equal(await page.locator('[data-record-details] [data-detail-field="total_km"] dd').innerText(), "—");
+          assert.equal(await page.locator('[data-record-details] [data-detail-field="route_status"] dd').innerText(), "Google setup pending");
+        }
+      }
+    }
+    routeReady = true;
+    for (const kind of ["user", "admin"]) {
+      await page.goto(`http://127.0.0.1:8001/route-prep-${kind}${kind === "admin" ? "#duties" : ""}`);
+      await page.reload();
+      if (kind === "admin") await page.getByRole("button", {name: "View Details", exact: true}).click();
+      await page.getByText("Total Journey: 42.00 KM · Google road estimate").waitFor();
+      assert.ok(await page.locator("[data-route-map]").isVisible());
+      assert.equal(await page.evaluate(() => window.googlePaths[0].length), 3);
+      if (kind === "user") assert.equal(await page.locator(".metric strong").nth(2).innerText(), "42.00 KM");
+      else assert.equal(await page.locator(".duty-records-table tbody .duty-numeric").first().innerText(), "42");
+    }
+    assert.deepEqual(errors, []);
+    assert.deepEqual(external, [], "preparation must not load map providers or make billable API requests");
+    console.log("Google routes: both interfaces, returned road KM and geometry, missing keys, desktop/mobile and credential-safe mocked rendering passed");
+  } finally {
+    await browser.close();
   }
-  empty = true;
-  await page.getByRole("button", { name: "View Details", exact: true }).click();
-  await page.getByText(/No GPS route recorded/).waitFor();
-  assert.equal(await page.locator("[data-route-map]").isVisible(), false);
-  assert.deepEqual(errors, []);
-  await browser.close();
-  console.log(
-    "Admin route map: desktop/mobile, verified/approximate paths, gap handling, refresh, safe popups, cleanup and empty state passed"
-  );
-})().catch((e) => {
-  console.error(e);
-  process.exit(1);
-});
+})().catch((error) => { console.error(error); process.exitCode = 1; });

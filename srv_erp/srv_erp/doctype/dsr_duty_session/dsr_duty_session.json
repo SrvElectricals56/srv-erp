@@ -47,7 +47,15 @@
   "odometer_required",
   "estimated_km",
   "no_visit_duty",
-  "duty_off_reason"
+  "duty_off_reason",
+  "fuel_distance_km",
+  "fuel_distance_source",
+  "fuel_calculated_at",
+  "fuel_expense",
+  "route_live_km",
+  "route_live_calculated_at",
+  "route_live_through",
+  "route_update_attempted_at"
  ],
  "fields": [
   {
@@ -304,6 +312,65 @@
    "fieldname": "duty_off_reason",
    "label": "Duty OFF Reason",
    "fieldtype": "Small Text",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "fuel_distance_km",
+   "label": "Fuel Journey Distance (KM)",
+   "fieldtype": "Float",
+   "read_only": 1,
+   "no_copy": 1,
+   "precision": "4"
+  },
+  {
+   "fieldname": "fuel_distance_source",
+   "label": "Fuel Distance Source",
+   "fieldtype": "Data",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "fuel_calculated_at",
+   "label": "Fuel Journey Calculated Through",
+   "fieldtype": "Datetime",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "fuel_expense",
+   "label": "Fuel Expense",
+   "fieldtype": "Link",
+   "read_only": 1,
+   "no_copy": 1,
+   "options": "DSR Expense Record"
+  },
+  {
+   "fieldname": "route_live_km",
+   "label": "Latest Google Journey KM",
+   "fieldtype": "Float",
+   "read_only": 1,
+   "no_copy": 1,
+   "precision": "4"
+  },
+  {
+   "fieldname": "route_live_calculated_at",
+   "label": "Route Calculated At",
+   "fieldtype": "Datetime",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "route_live_through",
+   "label": "Route Calculated Through",
+   "fieldtype": "Datetime",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "route_update_attempted_at",
+   "label": "Route Update Attempted At",
+   "fieldtype": "Datetime",
    "read_only": 1,
    "no_copy": 1
   }

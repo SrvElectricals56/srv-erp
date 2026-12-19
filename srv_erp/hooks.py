@@ -32,21 +32,26 @@ required_apps = ["erpnext", "express_tally"]
 # include js, css files in header of desk.html
 app_include_css = [
 	"/assets/srv_erp/css/srv_erp.css",
-	"/assets/srv_erp/css/salesperson_home.css?v=20261121-14",
+	"/assets/srv_erp/css/salesperson_home.css?v=20261204-2",
 ]
 app_include_js = [
 	"erp_shortcuts.bundle.js",
+	"/assets/srv_erp/js/home_dashboard.js?v=20261207-1",
 	"/assets/srv_erp/js/home_collections.js?v=20261121-4",
-	"/assets/srv_erp/js/salesperson_home.js?v=20261123-1",
+	"/assets/srv_erp/js/salesperson_home.js?v=20261204-5",
 	"/assets/srv_erp/js/sales_person_defaults.js",
 	"/assets/srv_erp/js/customer_quick_entry.js?v=20261127-customer-personal-dates-2",
 	"/assets/srv_erp/js/dynamic_item_request.js",
 	"grid_overrides.bundle.js",
-	"/assets/srv_erp/js/smart_dsr_search.js?v=20261123-1",
-	"/assets/srv_erp/js/overdues_cache.js?v=22",
+	"/assets/srv_erp/js/smart_dsr_search.js?v=20261130-role-access-1",
+	"/assets/srv_erp/js/overdues_cache.js?v=23",
+	"/assets/srv_erp/js/uom_permissions.js",
 ]
 
 boot_session = [
+	"srv_erp.home_dashboard.add_access_to_boot",
+	"srv_erp.smart_dsr.access.add_access_to_boot",
+	"srv_erp.overdues_permissions.add_access_to_boot",
 	"srv_erp.smart_dsr.home.boot_session",
 	"srv_erp.smart_dsr.admin_permissions.add_admin_access_to_boot",
 	"srv_erp.grid_column_templates.add_grid_column_templates_to_boot",
@@ -179,8 +184,14 @@ doctype_list_js = {
 # Installation
 # ------------
 
+# Deliver due occasion reminders when a new authenticated session starts.
+on_session_creation = "srv_erp.user_occasions.on_session_creation"
+
 # before_install = "srv_erp.install.before_install"
-after_install = "srv_erp.install.after_install"
+after_install = [
+	"srv_erp.install.after_install",
+	"srv_erp.user_email_verification.setup_email_verification",
+]
 before_migrate = "srv_erp.install.before_migrate"
 after_migrate = ["srv_erp.install.after_migrate"]
 
@@ -237,7 +248,10 @@ after_migrate = ["srv_erp.install.after_migrate"]
 doc_events = {
 	"DocShare": {"validate": "srv_erp.production.permissions.prevent_production_sharing"},
 	"Customer": {
-		"before_validate": "srv_erp.customer.customer.validate_customer_group_required",
+		"before_validate": [
+			"srv_erp.customer.salesperson_access.assign_new_customer",
+			"srv_erp.customer.customer.validate_customer_group_required",
+		],
 		"validate": [
 			"srv_erp.customer.customer.validate_unique_gstin",
 			"srv_erp.customer.customer.validate_customer_personal_dates",
@@ -359,6 +373,7 @@ scheduler_events = {
 			"srv_erp.smart_dsr.api.check_night_tracking",
 		],
 		"* * * * *": ["srv_erp.smart_dsr.meal_expenses.post_scheduled_meals"],
+		"*/12 * * * *": ["srv_erp.smart_dsr.background_routes.refresh_active_routes"],
 	},
 }
 
@@ -379,6 +394,8 @@ scheduler_events = {
 # 		"srv_erp.tasks.monthly"
 # 	],
 # }
+
+scheduler_events["daily"].append("srv_erp.user_occasions.send_user_occasion_reminders")
 
 # Testing
 # -------
@@ -477,6 +494,7 @@ override_whitelisted_methods = {
 
 # Production ownership restrictions apply to lists, calendar feeds and direct documents.
 permission_query_conditions = {
+	"Customer": "srv_erp.customer.salesperson_access.query",
 	"SRV Production Schedule": "srv_erp.production.permissions.schedule_query",
 	"SRV Production Assignment": "srv_erp.production.permissions.assignment_query",
 	"SRV Production Entry": "srv_erp.production.permissions.entry_query",
@@ -485,6 +503,9 @@ permission_query_conditions = {
 	"SRV Production Entry Item": "srv_erp.production.permissions.entry_item_query",
 }
 has_permission = {
+	"Item": "srv_erp.item.uom_permissions.item_permission",
+	"UOM": "srv_erp.item.uom_permissions.uom_permission",
+	"Customer": "srv_erp.customer.salesperson_access.permission",
 	"SRV Production Schedule": "srv_erp.production.permissions.schedule_permission",
 	"SRV Production Assignment": "srv_erp.production.permissions.assignment_permission",
 	"SRV Production Entry": "srv_erp.production.permissions.entry_permission",
@@ -524,3 +545,8 @@ doc_events["User"] = {
 
 # Scope login landing and Desk home to Sales Person users only.
 after_request = ["srv_erp.smart_dsr.home.login_home"]
+# Verify ownership of the email before a new User is inserted.
+app_include_js.append("/assets/srv_erp/js/user_email_verification.js?v=20261203-user-audit-1")
+doc_events["User"]["before_insert"] = "srv_erp.user_email_verification.validate_new_user"
+
+after_migrate.append("srv_erp.user_email_verification.setup_email_verification")

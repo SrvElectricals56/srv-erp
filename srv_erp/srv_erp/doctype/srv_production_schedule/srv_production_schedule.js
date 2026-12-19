@@ -280,9 +280,9 @@ async function srv_production_edit_plan(frm) {
 		method: method + "get_plan",
 		args: { schedule: frm.doc.name },
 	});
-	if (!rows.length) return frappe.msgprint(__("This schedule has no active dated plans."));
+
 	for (const row of rows) {
-		row.item = row.item_code || row.template;
+		row.item = row.template;
 		row.idx = row.row_number;
 	}
 	const original = new Map(rows.map((row) => [row.name, { ...row }]));
@@ -293,7 +293,9 @@ async function srv_production_edit_plan(frm) {
 			{
 				fieldtype: "HTML",
 				fieldname: "help",
-				options: `<p>${__("Edit dated plans below, or select rows and apply common values. Target Qty is the total required, including produced quantity. Recorded production stays unchanged. Original item ranges remain as the submission record; Dated Plans and the calendar show current work.")}</p>`,
+				options: `<p>${__(
+					"Edit dated plans below, or select rows and apply common values. Target Qty is the total required, including produced quantity. Recorded production stays unchanged. Original item ranges remain as the submission record; Dated Plans and the calendar show current work."
+				)}</p>`,
 			},
 			{ fieldtype: "Section Break", label: __("Apply to Selected Rows") },
 			{ fieldtype: "Date", fieldname: "new_date", label: __("New Schedule Date") },
@@ -307,6 +309,25 @@ async function srv_production_edit_plan(frm) {
 			},
 			{ fieldtype: "Column Break" },
 			{ fieldtype: "Float", fieldname: "new_target", label: __("New Total Target Qty") },
+			{ fieldtype: "Section Break" },
+			{
+				fieldtype: "Small Text",
+				fieldname: "current_operations",
+				label: __("Operation"),
+				read_only: 1,
+				default: [...new Set(rows.map((row) => row.work_area).filter(Boolean))].join(", "),
+			},
+			{ fieldtype: "Column Break" },
+			{
+				fieldtype: "Small Text",
+				fieldname: "current_supervisors",
+				label: __("Supervisor"),
+				read_only: 1,
+				default: [...new Set(rows.map((row) => row.supervisor).filter(Boolean))].join(
+					", "
+				),
+			},
+			{ fieldtype: "Column Break" },
 			{
 				fieldtype: "Button",
 				fieldname: "apply_selected",
@@ -322,13 +343,13 @@ async function srv_production_edit_plan(frm) {
 					};
 					if (!values.new_date && !values.new_supervisor && !values.new_target)
 						return frappe.msgprint(
-							__("Enter a new date, supervisor or target to apply."),
+							__("Enter a new date, supervisor or target to apply.")
 						);
 					for (const row of selected) {
 						if (values.new_date) row.planned_date = values.new_date;
 						if (values.new_supervisor) row.supervisor = values.new_supervisor;
 						if (values.new_target) row.target_qty = values.new_target;
-						row.remaining_qty = flt(row.target_qty - row.completed_qty, 6);
+						row.remaining_qty = flt(Math.max(row.target_qty - row.completed_qty, 0), 6);
 					}
 					dialog.fields_dict.rows.grid.refresh();
 				},
@@ -338,24 +359,54 @@ async function srv_production_edit_plan(frm) {
 				fieldname: "rows",
 				fieldtype: "Table",
 				label: __("Dated Plans"),
-				cannot_add_rows: true,
-				cannot_delete_rows: true,
+				cannot_add_rows: false,
+				cannot_delete_rows: false,
+				on_add_row() {
+					const row = dialog.fields_dict.rows.df.data.at(-1);
+					row.planned_date = dialog.get_value("new_date") || frappe.datetime.get_today();
+					row.supervisor =
+						dialog.get_value("new_supervisor") ||
+						rows[0]?.supervisor ||
+						frm.doc.responsibilities?.[0]?.supervisor;
+					row.work_area =
+						rows[0]?.work_area ||
+						frm.doc.responsibilities?.[0]?.work_area ||
+						"Production";
+					row.target_qty = dialog.get_value("new_target") || 1;
+					row.completed_qty = 0;
+					dialog.fields_dict.rows.grid.refresh();
+				},
 				in_place_edit: false,
 				data: rows,
 				fields: [
 					{
 						fieldname: "item",
-						fieldtype: "Data",
+						fieldtype: "Link",
+						options: "Item",
 						label: __("Item"),
-						read_only: 1,
+						reqd: 1,
+						get_query: () => ({ filters: { has_variants: 1, disabled: 0 } }),
+						onchange() {
+							this.doc.item_code = "";
+							this.grid_row.refresh_field("item_code");
+						},
 						in_list_view: 1,
 						columns: 2,
 					},
 					{
-						fieldname: "item_name",
-						fieldtype: "Data",
-						label: __("Item Name"),
-						read_only: 1,
+						fieldname: "item_code",
+						fieldtype: "Link",
+						options: "Item",
+						label: __("Variant"),
+						get_query: (doc) => ({
+							filters: {
+								variant_of: doc.item || "__select_template_first__",
+								has_variants: 0,
+								disabled: 0,
+							},
+						}),
+						in_list_view: 1,
+						columns: 3,
 					},
 					{
 						fieldname: "work_area",
@@ -363,7 +414,7 @@ async function srv_production_edit_plan(frm) {
 						options: "Operation",
 						label: __("Operation"),
 						read_only: 1,
-						in_list_view: 1,
+						in_list_view: 0,
 						columns: 1,
 					},
 					{
@@ -380,7 +431,7 @@ async function srv_production_edit_plan(frm) {
 						options: "User",
 						label: __("Supervisor"),
 						reqd: 1,
-						in_list_view: 1,
+						in_list_view: 0,
 						columns: 2,
 						get_query: () => ({
 							query: "srv_erp.production.service.supervisor_query",
@@ -390,8 +441,8 @@ async function srv_production_edit_plan(frm) {
 						fieldname: "target_qty",
 						onchange() {
 							this.doc.remaining_qty = flt(
-								this.doc.target_qty - this.doc.completed_qty,
-								6,
+								Math.max(this.doc.target_qty - this.doc.completed_qty, 0),
+								6
 							);
 							this.grid_row.refresh_field("remaining_qty");
 						},
@@ -407,33 +458,39 @@ async function srv_production_edit_plan(frm) {
 						label: __("Produced"),
 						read_only: 1,
 						in_list_view: 1,
-						columns: 1,
+						columns: 2,
 					},
 					{
 						fieldname: "remaining_qty",
 						fieldtype: "Float",
 						label: __("Remaining"),
 						read_only: 1,
-						in_list_view: 1,
+						in_list_view: 0,
 						columns: 1,
 					},
 					{ fieldname: "status", fieldtype: "Data", label: __("Status"), read_only: 1 },
 					{ fieldname: "uom", fieldtype: "Data", label: __("UOM"), read_only: 1 },
 				],
 			},
-			{ fieldtype: "Section Break", label: __("Change Record") },
-			{
-				fieldtype: "Small Text",
-				fieldname: "reason",
-				label: __("Reason for Update"),
-				reqd: 1,
-			},
 		],
 		primary_action_label: __("Save Plan Updates"),
 		async primary_action(values) {
-			const changed = values.rows
+			const current = values.rows || [];
+			const added = current.filter((row) => !original.has(row.name));
+			const deleted = [...original.values()].filter(
+				(before) => !current.some((row) => row.name === before.name)
+			);
+			const changed = current
 				.filter((row) => {
 					const before = original.get(row.name);
+					if (!before) return false;
+					if (
+						row.item !== before.item ||
+						(row.item_code || "") !== (before.item_code || "")
+					)
+						frappe.throw(
+							__("To change an existing item, delete its row and add a new row.")
+						);
 					return (
 						row.planned_date !== before.planned_date ||
 						row.supervisor !== before.supervisor ||
@@ -449,11 +506,16 @@ async function srv_production_edit_plan(frm) {
 					supervisor: row.supervisor,
 					target_qty: row.target_qty,
 				}));
-			if (!changed.length)
-				return frappe.msgprint(__("Change a date, supervisor or target first."));
+			if (!changed.length && !added.length && !deleted.length)
+				return frappe.msgprint(__("Add, delete or update a dated plan first."));
 			const { message } = await frappe.call({
 				method: method + "update_plan",
-				args: { schedule: frm.doc.name, rows: changed, reason: values.reason },
+				args: {
+					schedule: frm.doc.name,
+					rows: changed,
+					added,
+					deleted,
+				},
 				freeze: true,
 				freeze_message: __("Updating production plan…"),
 				btn: dialog.get_primary_btn(),
@@ -461,7 +523,11 @@ async function srv_production_edit_plan(frm) {
 			dialog.hide();
 			await frm.reload_doc();
 			frappe.show_alert({
-				message: __("Updated {0} dated plans", [message.updated]),
+				message: __("Saved: {0} updated, {1} added, {2} deleted", [
+					message.updated,
+					message.added || 0,
+					message.deleted || 0,
+				]),
 				indicator: "green",
 			});
 		},
@@ -470,7 +536,7 @@ async function srv_production_edit_plan(frm) {
 	dialog.$wrapper
 		.addClass("srv-production-plan-update")
 		.append(
-			"<style>.modal.srv-production-plan-update .form-grid .row-index { display: flex; }</style>",
+			"<style>.modal.srv-production-plan-update .form-grid .row-index { display: flex; }</style>"
 		);
 	dialog.show();
 }

@@ -21,10 +21,6 @@ const fs = require("fs"),
       "utf8"
     );
     const sharedCss = fs.readFileSync(asset + "/frappe-theme.css", "utf8");
-    const leaflet = path.resolve(
-      __dirname,
-      "../../frappe/frappe/public/js/lib/leaflet"
-    );
     const long = "LongSalespersonOrDealerName".repeat(5);
     let mode = "form";
     await page.addInitScript(() =>
@@ -201,15 +197,12 @@ const fs = require("fs"),
       route.fulfill({
         contentType: "text/html",
         body: `<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${deskCss}${fs.readFileSync(
-          leaflet + "/leaflet.css",
+          asset + "/route-map.css",
           "utf8"
         )}${fs.readFileSync(
           asset + "/admin.css",
           "utf8"
         )}${sharedCss}</style></head><body><div id="dsr-admin"></div><script>window.dsr_admin_csrf='test'</script><script>${fs.readFileSync(
-          leaflet + "/leaflet.js",
-          "utf8"
-        )}</script><script>${fs.readFileSync(
           asset + "/route-map.js",
           "utf8"
         )}</script><script>${fs.readFileSync(
@@ -357,7 +350,7 @@ const fs = require("fs"),
       await page
         .getByRole("button", { name: "View Details", exact: true })
         .click();
-      await page.getByText(/1 GPS points/).waitFor();
+      await page.getByText(/1 GPS reading/).waitFor();
       await fits(`admin route ${width}`);
       const dialog = await page.locator("dialog[open]").boundingBox();
       assert(dialog.x >= 0 && dialog.x + dialog.width <= width + 1);
@@ -372,7 +365,7 @@ const fs = require("fs"),
     }
     assert.deepEqual(errors, []);
     console.log(
-      `${checks} responsive checks passed across ${sizes.length} phone/tablet/desktop/landscape viewports, long data, forms, tables, dialogs and maps.`
+      `${checks} responsive checks passed across ${sizes.length} phone/tablet/desktop/landscape viewports, long data, forms, tables, dialogs and route preparation panels.`
     );
   } finally {
     await browser.close();

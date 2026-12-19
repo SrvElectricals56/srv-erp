@@ -5,5 +5,5 @@
  "page_name": "overdues",
  "title": "Overdues",
  "standard": "Yes",
- "roles": [{"role": "Accounts Manager"}, {"role": "Accounts User"}]
+ "roles": [{"role": "Overdues"}, {"role": "Accounts Manager"}, {"role": "Accounts User"}]
 }

@@ -6,6 +6,7 @@ from unittest.mock import MagicMock, patch
 
 import frappe
 
+from srv_erp.masters.dynamic_item.api import all_template_attribute_options
 from srv_erp.masters.dynamic_item.brand_rule_resolution import resolve_effective_rules
 from srv_erp.masters.dynamic_item.brand_rule_sync import brand_templates, sync_brand_rule_revision
 from srv_erp.masters.dynamic_item.brand_rules import (
@@ -29,6 +30,32 @@ def profile(mode="Inherit Brand Rules"):
 		published_revision=0,
 		published_configuration=None,
 	)
+
+
+class TestTemplateVariantAttributeOptions(unittest.TestCase):
+	@patch("srv_erp.masters.dynamic_item.api._attribute_option")
+	def test_includes_all_active_template_rows_and_preserves_configured_values(self, attribute_option):
+		brand_row = frappe._dict(attribute="Brand", disabled=0)
+		packing_row = frappe._dict(attribute="Packing", disabled=0)
+		disabled_row = frappe._dict(attribute="Old Attribute", disabled=1)
+		template = frappe._dict(attributes=[brand_row, packing_row, disabled_row])
+		attribute_option.return_value = {
+			"attribute": "Packing",
+			"required": False,
+			"values": ["Box", "Bag"],
+		}
+		configured = [
+			{"attribute": "Brand", "required": True, "values": ["SRV"], "default": "SRV"},
+			{"attribute": "Colour", "required": True, "values": ["White"]},
+		]
+
+		options = all_template_attribute_options(template, configured)
+
+		self.assertEqual([option["attribute"] for option in options], ["Brand", "Packing", "Colour"])
+		self.assertEqual(options[0]["default"], "SRV")
+		self.assertEqual(options[1]["values"], ["Box", "Bag"])
+		self.assertEqual(options[2]["values"], ["White"])
+		attribute_option.assert_called_once_with("Packing", packing_row)
 
 
 class TestBrandRuleResolution(unittest.TestCase):

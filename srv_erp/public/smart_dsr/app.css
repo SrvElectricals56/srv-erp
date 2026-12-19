@@ -831,3 +831,49 @@ body {
 #smart-dsr .party-customer-dropdown small { display: block; }
 #smart-dsr .party-items-filters > label { margin-bottom: 0; }
 @media(min-width:1100px) { #smart-dsr .party-items-filters { display: grid; grid-template-columns: 1.4fr 1fr 1.5fr 1fr 1fr 1fr; } #smart-dsr .party-items-actions { grid-column: 1 / -1; } }
+
+#smart-dsr .dsr-required { color: var(--red-600, #c62828); }
+
+#smart-dsr .duty-validation ul { margin: 16px 0 24px; padding-left: 24px; }
+#smart-dsr .duty-validation li { margin: 12px 0; line-height: 1.5; }
+#smart-dsr .duty-validation li::marker { color: var(--red-600, #c62828); }
+
+#smart-dsr .location-pending {
+	color: #374151;
+	font-weight: 700;
+}
+#smart-dsr button.location-retry {
+	background: #374151;
+	border: 2px solid #374151;
+	color: #fff;
+	font-weight: 700;
+	min-height: 44px;
+	padding: 10px 20px;
+	box-shadow: 0 2px 5px rgb(55 65 81 / 20%);
+}
+#smart-dsr button.location-retry:hover {
+	background: #1f2937;
+	border-color: #1f2937;
+}
+#smart-dsr button.location-retry:focus-visible {
+	outline: 3px solid #374151;
+	outline-offset: 3px;
+}
+
+#smart-dsr .duty-meter-actions {
+	flex-basis: 100%;
+	width: 100%;
+	justify-content: space-between;
+	align-items: flex-end;
+}
+#smart-dsr button.duty-off-button {
+	margin-left: auto;
+	min-height: 56px;
+	min-width: 160px;
+	padding: 14px 28px;
+	font-size: 18px;
+	font-weight: 700;
+	background: var(--btn-default-bg, #e2e2e2);
+	color: var(--text-color, #1f272e);
+	border: 1px solid var(--dark-border-color, #c7c7c7);
+}

@@ -2,8 +2,9 @@
 
 import frappe
 
-ADMIN_ROLE = "Sales Manager"
-FINANCE_ROLE = "Sales Manager"
+ADMIN_ROLE = "Smart DSR Administrator"
+FINANCE_ROLE = "Smart DSR Financial Administrator"
+ADMIN_ACCESS_ROLES = frozenset({ADMIN_ROLE, FINANCE_ROLE, "Administrator"})
 ADMIN_ROLE_PROFILES = frozenset({"Sales Manager", "Administrator"})
 
 
@@ -23,6 +24,7 @@ def is_admin(user=None):
 	user = user or frappe.session.user
 	return is_enabled_user(user) and (
 		user == "Administrator"
+		or bool(ADMIN_ACCESS_ROLES.intersection(frappe.get_roles(user)))
 		or frappe.db.get_value("User", user, "role_profile_name") in ADMIN_ROLE_PROFILES
 	)
 
@@ -30,7 +32,7 @@ def is_admin(user=None):
 def require_admin():
 	if not is_admin():
 		frappe.throw(
-			"Smart DSR control panel requires the Sales Manager or Administrator Role Profile.",
+			"Smart DSR control panel requires Smart DSR Administrator or Smart DSR Financial Administrator, or an existing Sales Manager / Administrator Role Profile.",
 			frappe.PermissionError,
 		)
 
@@ -64,3 +66,13 @@ def protect_user_access(doc, method=None):
 def add_admin_access_to_boot(bootinfo):
 	"""Expose panel access for the Desk command search shortcut."""
 	bootinfo.smart_dsr_admin_access = bool(is_admin())
+
+
+def can_override_duty(user=None):
+	"""Duty administration follows the same permission as the control panel."""
+	return is_admin(user)
+
+
+def require_duty_override():
+	if not can_override_duty():
+		frappe.throw("Administrator access is required for duty overrides.", frappe.PermissionError)

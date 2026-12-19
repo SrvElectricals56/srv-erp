@@ -41,8 +41,6 @@ class SRVProductionAssignment(Document):
 		validate_supervisor(self.supervisor)
 		self.target_qty = positive_qty(self.target_qty)
 		completed = submitted_qty(self.name)
-		if self.target_qty < completed:
-			frappe.throw(_("Target quantity cannot be less than submitted production."))
 		changed = (
 			getdate(self.planned_date) != getdate(previous.planned_date)
 			or self.supervisor != previous.supervisor
@@ -51,7 +49,7 @@ class SRVProductionAssignment(Document):
 		if changed and (not self.change_reason or self.change_reason == previous.change_reason):
 			frappe.throw(_("Enter a new change reason to reschedule, reassign or change the target."))
 		self.completed_qty = completed
-		self.remaining_qty = flt(self.target_qty - completed, 6)
+		self.remaining_qty = flt(max(self.target_qty - completed, 0), 6)
 		self.percent_completed = flt(100 * completed / self.target_qty, 2)
 		self.status = (
 			"Completed" if completed >= self.target_qty else "In Progress" if completed else "Planned"

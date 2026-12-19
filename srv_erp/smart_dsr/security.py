@@ -3,14 +3,26 @@
 import frappe
 from frappe.model.document import Document
 
-from .admin_permissions import is_admin
+from .access import SALES_ACCESS_ROLES
+from .admin_permissions import is_admin, is_enabled_user
+
+
+def can_manage_settings(user=None):
+	"""Settings writes allow the built-in administrator or the exact Administrator profile."""
+	user = user or frappe.session.user
+	if user == "Administrator":
+		return True
+	return is_enabled_user(user) and frappe.db.get_value("User", user, "role_profile_name") == "Administrator"
 
 
 class SmartDocument(Document):
 	def validate(self):
 		if self.doctype == "DSR Settings":
-			if frappe.session.user != "Administrator":
-				frappe.throw("Only Administrator can change DSR Settings.", frappe.PermissionError)
+			if not can_manage_settings():
+				frappe.throw(
+					"Only Administrator or a User with the Administrator Role Profile can change DSR Settings.",
+					frappe.PermissionError,
+				)
 			for field in (
 				"cng_rate",
 				"diesel_rate",
@@ -37,6 +49,8 @@ class SmartDocument(Document):
 			frappe.throw("Use Smart DSR operations to preserve the audit trail.", frappe.PermissionError)
 
 	def on_trash(self):
+		if self.flags.smart_dsr_admin_delete and is_admin():
+			return
 		frappe.throw("Smart DSR audit records cannot be deleted. Use a reversal.", frappe.PermissionError)
 
 
@@ -53,8 +67,10 @@ def account_for(user=None, lock=False):
 		frappe.throw(
 			"Smart DSR access is deactivated for this User. Contact Administrator.", frappe.PermissionError
 		)
-	if not is_admin(user) and not {"Sales Person", "Sales Manager"}.intersection(frappe.get_roles(user)):
-		frappe.throw("Smart DSR requires the Sales Person or Sales Manager role.", frappe.PermissionError)
+	if not is_admin(user) and not SALES_ACCESS_ROLES.intersection(frappe.get_roles(user)):
+		frappe.throw(
+			"Smart DSR requires the Smart DSR, Sales Person or Sales Manager role.", frappe.PermissionError
+		)
 	if lock:
 		frappe.db.sql("select name from `tabUser` where name=%s for update", user)
 	return user
@@ -107,7 +123,7 @@ def protect_evidence_file(doc, method=None):
 
 	def protected_attachment(row):
 		return row and (
-			row.attached_to_doctype == "DSR Dealer Photo Evidence"
+			row.attached_to_doctype in ("DSR Dealer Photo Evidence", "DSR Admin Audit")
 			or (
 				row.attached_to_doctype == "DSR Duty Session"
 				and row.attached_to_field in ("odometer_start_photo", "odometer_end_photo")

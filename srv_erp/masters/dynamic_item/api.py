@@ -19,6 +19,7 @@ from srv_erp.masters.dynamic_item.brand_rules import (
 )
 from srv_erp.masters.dynamic_item.configuration import (
 	get_settings,
+	is_approval_enforced,
 	is_bulk_variant_creation_enabled,
 	is_dynamic_item_enabled,
 	require_requester,
@@ -26,9 +27,19 @@ from srv_erp.masters.dynamic_item.configuration import (
 	user_has_requester_role,
 )
 from srv_erp.masters.dynamic_item.lookups import canonicalize_known_masters, get_case_insensitive_name
-from srv_erp.masters.dynamic_item.normalization import normalize_attributes, normalize_uoms
-from srv_erp.masters.dynamic_item.profile import get_template_and_profile, validate_requested_attributes
+from srv_erp.masters.dynamic_item.normalization import (
+	normalize_attributes,
+	normalize_uoms,
+	parse_payload,
+)
+from srv_erp.masters.dynamic_item.profile import (
+	get_template_and_profile,
+	validate_requested_attributes,
+	validate_source,
+)
+from srv_erp.masters.dynamic_item.repository import get_variant_if_present, lock_template
 from srv_erp.masters.dynamic_item.request_flow import resolve_or_request
+from srv_erp.masters.dynamic_item.results import existing_result
 
 
 @frappe.whitelist()
@@ -42,6 +53,35 @@ def get_dynamic_variant_options(
 		validate_source({"doctype": source_doctype, "fieldname": source_field})
 	template, profile = get_template_and_profile(template_item)
 	return build_variant_options(template, profile, resolve_selected_brand(selected_brand))
+
+
+@frappe.whitelist()
+def get_brand_item_attribute_schema() -> list[dict]:
+	"""Return active variant attributes used by Item templates for the Create Brand Item dialog."""
+	require_requester()
+	templates = frappe.get_all(
+		"Item",
+		filters={"has_variants": 1, "variant_based_on": "Item Attribute", "disabled": 0},
+		pluck="name",
+	)
+	if not templates:
+		return []
+
+	attributes = frappe.get_all(
+		"Item Variant Attribute",
+		filters={
+			"parent": ["in", templates],
+			"parenttype": "Item",
+			"parentfield": "attributes",
+			"disabled": 0,
+		},
+		pluck="attribute",
+	)
+	attribute_names = {name for name in attributes if name and name.casefold() != "brand"}
+	preferred_order = ["Colour", "Packing", "Poly", "Box", "Material"]
+	ordered_names = [name for name in preferred_order if name in attribute_names]
+	ordered_names.extend(sorted(attribute_names.difference(ordered_names)))
+	return [_attribute_option(name) for name in ordered_names]
 
 
 def resolve_selected_brand(selected_brand):
@@ -69,10 +109,12 @@ def build_variant_options(template, profile, selected_brand=None) -> dict:
 			option["values"] = configured_values
 		attributes.append(option)
 	default_ignored = apply_item_group_defaults(template, selected_brand, attributes, template_rows)
+	template_attributes = all_template_attribute_options(template, attributes)
 	return {
 		"template_item": template.name,
 		"stock_uom": template.stock_uom,
 		"attributes": attributes,
+		"template_attributes": template_attributes,
 		"allow_dynamic_attributes": False,
 		"uoms": frappe.get_all("UOM", pluck="name", order_by="name"),
 		"configuration_source": resolved["source"],
@@ -102,6 +144,30 @@ def _attribute_option(attribute: str, row=None) -> dict:
 		"to_range": row.to_range if row else None,
 		"increment": row.increment if row else None,
 	}
+
+
+def all_template_attribute_options(template, configured_attributes: list[dict]) -> list[dict]:
+	"""Return every active Item Variant Attribute row, retaining Brand-specific rules/defaults."""
+	configured = {option["attribute"]: option for option in configured_attributes}
+	options = []
+	seen = set()
+
+	for row in template.get("attributes") or []:
+		attribute = row.attribute
+		if row.disabled or not attribute:
+			continue
+		options.append(configured.get(attribute) or _attribute_option(attribute, row))
+		seen.add(attribute)
+
+	# Dynamic rules can contain attributes awaiting schema synchronization. Keep them visible
+	# after the template's existing rows so the approval flow can add them to the template.
+	for option in configured_attributes:
+		attribute = option.get("attribute")
+		if attribute and attribute not in seen:
+			options.append(option)
+			seen.add(attribute)
+
+	return options
 
 
 def apply_item_group_defaults(
@@ -181,6 +247,51 @@ def preview_dynamic_item_variant(payload) -> dict:
 		"existing_item": existing,
 		"requires_approval": not bool(existing) or bool(uoms),
 	}
+
+
+@frappe.whitelist()
+def create_sales_order_brand_item_variant(payload) -> dict:
+	"""Create directly when approval is disabled; otherwise retain the request flow."""
+	if is_approval_enforced():
+		return resolve_or_request(payload)
+
+	require_requester()
+	payload = parse_payload(payload)
+	validate_source(payload.get("source"))
+	attributes = canonicalize_known_masters(normalize_attributes(payload.get("attributes")))
+	uoms = normalize_uoms(payload.get("uoms"))
+	if uoms:
+		return resolve_or_request(payload)
+
+	template, profile = get_template_and_profile(payload.get("template_item"))
+	validate_requested_attributes(template, profile, attributes)
+	lock_template(template.name)
+	existing = get_variant_if_present(template.name, attributes)
+	if existing:
+		item = frappe.get_doc("Item", existing)
+		if item.disabled:
+			return resolve_or_request(payload)
+		return existing_result(item.name)
+
+	from erpnext.controllers.item_variant import create_variant
+	from srv_erp.masters.dynamic_item.context import dynamic_item_service_context
+
+	variant = create_variant(
+		template.name,
+		attributes,
+		use_template_image=cint(get_settings().use_template_image),
+	)
+	if not variant.item_code:
+		frappe.throw(_("ERPNext could not generate an Item Code for the requested attributes."))
+	if frappe.db.exists("Item", variant.item_code):
+		frappe.throw(
+			_("Generated Item Code {0} conflicts with a different Item. Review attribute abbreviations.").format(
+				frappe.bold(variant.item_code)
+			)
+		)
+	with dynamic_item_service_context():
+		variant.insert(ignore_permissions=True)
+	return existing_result(variant.name)
 
 
 @frappe.whitelist()

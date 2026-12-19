@@ -13,9 +13,20 @@ frappe.smart_dsr_breadcrumbs = function (title, adminSection, section) {
 		const original = frappe.breadcrumbs.set_custom_breadcrumbs;
 		frappe.breadcrumbs.set_custom_breadcrumbs = function (breadcrumbs) {
 			if (!breadcrumbs.smart_dsr_items) return original.call(this, breadcrumbs);
-			breadcrumbs.smart_dsr_items.forEach((item) =>
-				this.append_breadcrumb_element(item.route, item.label)
-			);
+			breadcrumbs.smart_dsr_items.forEach((item) => {
+				this.append_breadcrumb_element(item.route, item.label);
+				if (item.route === "/app/home") {
+					// Leave the embedded DSR and reload Desk's landing route. This also
+					// refreshes the route handler in tabs opened before a Desk update.
+					const link = this.$breadcrumbs?.find('a').last();
+					link?.on("click", (event) => {
+						if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+						event.preventDefault();
+						event.stopImmediatePropagation();
+						window.location.assign("/app/home");
+					});
+				}
+			});
 		};
 		frappe.breadcrumbs.smart_dsr_renderer = true;
 	}

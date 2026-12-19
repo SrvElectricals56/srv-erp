@@ -55,6 +55,7 @@ const fs = require("fs"),
     let duty = null,
       started,
       ended;
+    let rejectOpeningBalance = true;
     const challenges = [];
     await page.route("https://api.bigdatacloud.net/**", (r) =>
       r.fulfill({ json: { locality: "Test Area", city: "Test City" } })
@@ -86,6 +87,10 @@ const fs = require("fs"),
       if (method === "odometer_camera_challenge") {
         challenges.push(data);
         message = "odometer-" + challenges.length;
+      }
+      if (method === "duty_on" && rejectOpeningBalance) {
+        rejectOpeningBalance = false;
+        return r.fulfill({ status: 417, json: { message: "Administrator must initialize the official opening balance." } });
       }
       if (method === "duty_on") {
         started = data;
@@ -135,14 +140,29 @@ const fs = require("fs"),
     await page.goto("http://localhost/odometer-test");
     await page.getByText("Test Area, Test City", { exact: true }).waitFor();
     const startForm = page.locator("#duty-form");
-    assert.equal(await startForm.locator("#start-duty").isDisabled(), true);
+    assert.equal(await startForm.locator("#start-duty").isDisabled(), false);
+    await startForm.locator("#start-duty").click();
+    const validation = page.locator("#dsr-error-dialog [data-duty-on-error]");
+    await validation.waitFor({ state: "visible" });
+    assert.match(await validation.textContent(), /Please enter Starting Meter \(KM\)/);
+    assert.match(await validation.textContent(), /photo is not uploaded/);
+    assert.equal(started, undefined);
+    assert.equal(await startForm.locator(".dsr-required").count(), 4);
+    assert.equal(await validation.locator("li").count(), 2);
+    const labelLine = startForm.locator('label > span').filter({ hasText: "Starting Meter (KM)" });
+    assert.equal(await labelLine.locator(".dsr-required").count(), 1);
+    await page.locator("[data-error-ok]").click();
+    await startForm.locator('[name="odometer_reading"]').fill("-1");
+    await startForm.locator("#start-duty").click();
+    await page.waitForFunction(() => document.querySelector("[data-duty-on-error]").textContent.includes("valid number"));
+    await page.locator("[data-error-ok]").click();
     assert.equal(await page.locator("input[type=file]").count(), 0);
     assert.equal(
       await startForm.locator("[name=vehicle]").inputValue(),
       "PB31AB1234"
     );
     await startForm
-      .getByLabel("Starting Meter (KM)", { exact: true })
+      .locator('[name="odometer_reading"]')
       .fill("1000");
     const capture = async function (form) {
       await form.locator("[data-open-odometer]").click();
@@ -170,17 +190,23 @@ const fs = require("fs"),
       () => !document.querySelector("#start-duty").disabled
     );
     await startForm
-      .getByLabel("Starting Meter (KM)", { exact: true })
+      .locator('[name="odometer_reading"]')
       .fill("1001");
-    assert.equal(await startForm.locator("#start-duty").isDisabled(), true);
+    assert.equal(await startForm.locator("#start-duty").isDisabled(), false);
     assert.equal(
       await startForm.locator("[data-odometer-camera] img").count(),
       0
     );
     await startForm
-      .getByLabel("Starting Meter (KM)", { exact: true })
+      .locator('[name="odometer_reading"]')
       .fill("1000");
     await capture(startForm);
+    await startForm.locator("#start-duty").click();
+    const errorPopup = page.locator("#dsr-error-dialog");
+    await errorPopup.waitFor({ state: "visible" });
+    assert.match(await errorPopup.innerText(), /Administrator must initialize the official opening balance/);
+    assert.equal(await startForm.locator('[name="odometer_reading"]').inputValue(), "1000");
+    await errorPopup.locator("[data-error-ok]").click();
     await startForm.locator("#start-duty").click();
     await page.getByRole("button", { name: "Duty OFF", exact: true }).waitFor();
     assert.equal(started.odometer_start, "1000");
@@ -192,7 +218,7 @@ const fs = require("fs"),
     );
     await page.getByRole("button", { name: "Duty OFF", exact: true }).click();
     const form = page.locator("#dsr-dialog form");
-    await form.getByLabel("Ending Meter (KM)", { exact: true }).fill("999");
+    await form.locator('[name="odometer_reading"]').fill("999");
     assert.match(
       await form.locator("[data-odometer-distance]").innerText(),
       /at least/
@@ -201,18 +227,17 @@ const fs = require("fs"),
       await form.locator("[data-submit-duty-off]").isDisabled(),
       true
     );
-    await form.getByLabel("Ending Meter (KM)", { exact: true }).fill("1123.45");
+    await form.locator('[name="odometer_reading"]').fill("1123.45");
     assert.match(
       await form.locator("[data-odometer-distance]").innerText(),
       /123.45 KM/
     );
     await page.evaluate(() => (window.failCamera = true));
     await form.locator("[data-open-odometer]").click();
-    await form.locator("[data-odometer-error]:not([hidden])").waitFor();
-    assert.match(
-      await form.locator("[data-odometer-error]").innerText(),
-      /permission is blocked/
-    );
+    await errorPopup.waitFor({ state: "visible" });
+    assert.match(await errorPopup.innerText(), /Camera permission is blocked/);
+    assert.equal(await form.isVisible(), true);
+    await errorPopup.locator("[data-error-ok]").click();
     assert.equal(
       await form.locator("[data-submit-duty-off]").isDisabled(),
       true

@@ -136,7 +136,8 @@
     {
       "default": "0",
       "fieldname": "km_travelled",
-      "fieldtype": "Int",
+      "fieldtype": "Float",
+      "precision": "4",
       "label": "Km Travelled",
       "non_negative": 1,
       "permlevel": 1

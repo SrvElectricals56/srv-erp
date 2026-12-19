@@ -19,18 +19,15 @@ frappe.listview_settings["Safety Stock Alert"] = {
 			return __("Open Stock Entry for {0}", [doc.item_name || doc.item_code]);
 		},
 		action(doc) {
-			frappe.new_doc(
-				"Stock Entry",
-				{
-					company: doc.company,
-					stock_entry_type: "Godown In",
-				},
-				(se) => {
-					const row = frappe.model.add_child(se, "Stock Entry Detail", "items");
-					row.item_code = doc.item_code;
-					row.qty = doc.shortage_qty > 0 ? doc.shortage_qty : 1;
-				}
-			);
+			const defaults = { stock_entry_type: "Godown In" };
+			if (doc.company) {
+				defaults.company = doc.company;
+			}
+			frappe.new_doc("Stock Entry", defaults, (se) => {
+				const row = frappe.model.add_child(se, "Stock Entry Detail", "items");
+				row.item_code = doc.item_code;
+				row.qty = doc.shortage_qty > 0 ? doc.shortage_qty : 1;
+			});
 		},
 	},
 };

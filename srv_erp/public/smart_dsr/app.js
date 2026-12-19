@@ -25,6 +25,13 @@
 		dutyLocation: null,
 		locationRequired: false,
 		permissionObserverStarted: false,
+		wakeLock: null,
+		wakeLockPending: false,
+		lastLocationSync: 0,
+		watchStartedAt: 0,
+		watchGeneration: 0,
+		routeCleanup: null,
+		roadDistances: {},
 		historyFilters: { from: "", to: "", status: "" },
 		overdues: null,
 		expensePage: { filters: null, start: 0 },
@@ -35,6 +42,17 @@
 			/[&<>"']/g,
 			(c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])
 		);
+	const journeyKM = (d) => d?.fuel_calculated_at && d.status !== "Active"
+		? d.fuel_distance_km
+		: d && Object.hasOwn(s.roadDistances, d.name) ? s.roadDistances[d.name] : d?.total_km;
+	const journeyDistance = (km) => km == null ? "—" : `${Number(km).toFixed(2)} KM`;
+	const fuelDisplay = (d) => {
+		if (!d) return money(0);
+		if (d.no_visit_duty) return money(0);
+		if (d.status !== "Active") return money(s.data?.fuel_reimbursement || 0);
+		const km = journeyKM(d);
+		return km == null ? "—" : money(Number(km) * Number(d.fuel_rate || 0));
+	};
 	const money = (v) =>
 		new Intl.NumberFormat("en-IN", {
 			style: "currency",
@@ -71,8 +89,9 @@
 		`<button type="button" class="${cls}" data-action="${action}" ${
 			disabled ? "disabled" : ""
 		}>${text}</button>`;
+	const requiredMark = ' <span class="dsr-required" aria-hidden="true">*</span>';
 	const field = (label, name, type = "text", attrs = "") =>
-		`<label>${label}<input name="${name}" type="${type}" ${attrs}></label>`;
+		`<label><span>${label}${/\brequired\b/.test(attrs) ? requiredMark : ""}</span><input name="${name}" type="${type}" ${attrs}></label>`;
 	function indianVehicleNumber(value) {
 		if (!/^[A-Za-z0-9\s-]+$/.test(value) || value.length > 30) return null;
 		const number = value.replace(/[\s-]/g, "").toUpperCase();
@@ -142,7 +161,7 @@
 					reject,
 					{
 						enableHighAccuracy,
-						timeout: fast
+						timeout: action.startsWith("photo") ? 30000 : fast
 							? enableHighAccuracy
 								? 8000
 								: 5000
@@ -271,19 +290,21 @@
 		if (result.fuel_reimbursement !== undefined && duty()?.name === trackedDuty.name) {
 			s.data.fuel_reimbursement = result.fuel_reimbursement;
 			const cost = root.querySelector("[data-fuel-cost]");
-			if (cost) cost.textContent = money(result.fuel_reimbursement);
+			if (cost) cost.textContent = fuelDisplay(duty());
 		}
 		if (result.estimated_km !== undefined) trackedDuty.estimated_km = result.estimated_km;
+		if (result.total_km !== undefined) trackedDuty.total_km = result.total_km;
+		if (result.distance_source) trackedDuty.distance_source = result.distance_source;
 		if (result.verified_km !== undefined) {
 			trackedDuty.verified_km = result.verified_km;
 			if (duty()?.name === trackedDuty.name) {
 				const n = root.querySelectorAll(".metric strong")[2];
 				if (n) {
-					n.textContent = Number(result.verified_km).toFixed(2) + " KM";
+					n.textContent = journeyDistance(journeyKM(trackedDuty));
 					const detail = n.parentElement.querySelector("small");
 					if (detail)
-						detail.textContent = `Verified · Estimated tracked distance: ${Number(
-							trackedDuty.estimated_km || trackedDuty.verified_km || 0
+						detail.textContent = `Verified GPS distance: ${Number(
+							trackedDuty.verified_km || 0
 						).toFixed(2)} KM`;
 				}
 			}
@@ -303,7 +324,57 @@
 			}).catch(() => {});
 		}
 	}
+	const trackingActive = () => s.profile?.current?.duty?.status === "Active";
+	async function keepTrackingAwake() {
+		if (!trackingActive() || document.visibilityState !== "visible") {
+			const lock = s.wakeLock;
+			s.wakeLock = null;
+			if (lock) await lock.release().catch(() => {});
+			return;
+		}
+		if (!navigator.wakeLock?.request || s.wakeLock || s.wakeLockPending) return;
+		s.wakeLockPending = true;
+		try {
+			const lock = await navigator.wakeLock.request("screen");
+			if (!trackingActive() || document.visibilityState !== "visible") {
+				await lock.release();
+				return;
+			}
+			s.wakeLock = lock;
+			lock.addEventListener("release", () => {
+				if (s.wakeLock === lock) s.wakeLock = null;
+			});
+		} catch (_) {
+			// Unsupported or denied by the device; GPS recovery still runs.
+		} finally {
+			s.wakeLockPending = false;
+		}
+	}
+	function recoverTracking() {
+		void keepTrackingAwake();
+		if (trackingActive() && document.visibilityState === "visible") restartLocationWatch();
+	}
+	document.addEventListener("visibilitychange", recoverTracking);
+	window.addEventListener("pageshow", recoverTracking);
+	window.addEventListener("online", recoverTracking);
+	window.addEventListener("beforeunload", (event) => {
+		if (!trackingActive() || s.orderNavigation) return;
+		event.preventDefault();
+		event.returnValue = "";
+	});
+	setInterval(() => {
+		void keepTrackingAwake();
+		if (!trackingActive() || document.visibilityState !== "visible") return;
+		if (Date.now() - Math.max(s.lastLocationSync, s.watchStartedAt) < 60000) return;
+		showLocationWarning(true);
+		s.tracking = "Tracking interrupted — keep this page open and enable phone location";
+		const node = root.querySelector("[data-tracking]");
+		if (node) node.textContent = s.tracking;
+		restartLocationWatch();
+	}, 15000);
+
 	function restartLocationWatch() {
+		s.watchGeneration++;
 		for (const field of ["watch", "networkWatch"]) {
 			if (s[field] !== null) navigator.geolocation?.clearWatch(s[field]);
 			s[field] = null;
@@ -328,11 +399,14 @@
 	}
 
 	function watch() {
+		void keepTrackingAwake();
 		if (s.profile.current?.duty?.status !== "Active") {
 			for (const field of ["watch", "networkWatch"]) {
 				if (s[field] !== null) navigator.geolocation?.clearWatch(s[field]);
 				s[field] = null;
 			}
+			s.watchGeneration++;
+			s.lastLocationSync = 0;
 			showLocationWarning(false);
 			return;
 		}
@@ -342,6 +416,9 @@
 			return;
 		}
 		if (s.watch !== null) return;
+		s.watchStartedAt = Date.now();
+		const generation = ++s.watchGeneration;
+		const currentWatch = () => trackingActive() && generation === s.watchGeneration;
 		let last = 0,
 			bestAccuracy = Infinity,
 			uploading = false;
@@ -358,6 +435,7 @@
 			});
 		};
 		const failed = (error) => {
+			if (!currentWatch()) return;
 			if (error.code !== 1) fallback();
 			if (error.code !== 1 && Date.now() - last < 60000) return;
 			showLocationWarning(true);
@@ -368,6 +446,7 @@
 			show();
 		};
 		const receive = async (position) => {
+			if (!currentWatch()) return;
 			const stamp = position.timestamp;
 			if (!Number.isFinite(stamp) || Date.now() - stamp > 60000 || stamp > Date.now() + 1000)
 				return;
@@ -386,7 +465,9 @@
 					},
 					s.profile.current?.duty
 				);
+				if (!currentWatch()) return;
 				last = Date.now();
+				s.lastLocationSync = last;
 				bestAccuracy = accuracy;
 				showLocationWarning(false);
 				s.tracking = `${
@@ -555,7 +636,7 @@
 			"odometer_reading",
 			"number",
 			'min="0" step="0.01" required'
-		)}<div data-odometer-camera></div><button type="button" data-open-odometer>${
+		)}<p>Live Meter Photo${requiredMark}</p><div data-odometer-camera></div><button type="button" data-open-odometer>${
 			phase === "start" ? "Upload Starting Meter Photo" : "Upload Ending Meter Photo"
 		}</button><p data-odometer-error role="alert" hidden></p></fieldset>`;
 	}
@@ -744,7 +825,7 @@
 					} catch (e) {
 						if (!currentDuty.gps_exception) throw e;
 					}
-					await api("end_workday", {
+					const closed = await api("end_workday", {
 						duty: currentDuty.name,
 						gps: point || null,
 						odometer_end: form.elements.odometer_reading.value,
@@ -753,6 +834,7 @@
 					});
 					d.close();
 					await load();
+					showFuelReceipt(closed);
 				} catch (e) {
 					try {
 						const readiness = await api("duty_off_readiness", {
@@ -770,6 +852,16 @@
 		};
 	}
 
+
+	function showFuelReceipt(closed) {
+		modal("Duty OFF — Fuel reimbursement", `<p>Duty has ended and your DSR is submitted.</p>
+			<p>Total journey: <strong>${Number(closed.duty.fuel_distance_km || 0).toFixed(2)} KM</strong></p>
+			<p>Fuel rate: <strong>${money(closed.duty.fuel_rate || 0)} / KM</strong></p>
+			<p>Fuel reimbursement: <strong>${money(closed.fuel_reimbursement || 0)}</strong></p>
+			<p>Closing balance: <strong>${money(closed.available_cash)}</strong></p>
+			<p>${closed.duty.no_visit_duty ? "No completed visits: fuel benefits are excluded." : "Fuel has been added to this duty’s expenses and deducted from closing balance. Journey KM uses Google’s estimated road distance."}</p>`);
+	}
+
 	function dutySection() {
 		if (s.profile.configured === false)
 			return `<section class="panel"><h2>Duty ON / OFF</h2><p>Please ask Administrator to configure the company in DSR Settings before starting duty.</p></section>`;
@@ -781,7 +873,7 @@
 				d.started_at
 			)} · <span data-duration></span></p><small data-tracking>${esc(
 				s.tracking
-			)}</small></div><div class="duty-meter-actions">${
+			)}</small><p class="hint">Keep Smart DSR open and phone location enabled throughout duty. Screen sleep is prevented where supported; locking the phone or switching apps may interrupt tracking.</p></div><div class="duty-meter-actions">${
 				d.odometer_start_photo
 					? `<div class="duty-meter"><p>Starting Meter: <strong>${Number(
 							d.odometer_start
@@ -794,7 +886,7 @@
 				"Duty OFF",
 				"off",
 				false,
-				"danger"
+				"duty-off-button"
 			)}</div></div><p class="hint">Keep this browser open for foreground GPS. Closed or suspended browsers cannot track continuously.</p></section>`;
 		if (d && !active())
 			return `<section class="panel"><div class="section-title"><h2>Duty ON / OFF</h2><span class="badge">Duty OFF · ${
@@ -819,7 +911,7 @@
 				d.status === "Closed" ? button("Finalize DSR", "finalize", false, "primary") : ""
 			}</section>`;
 		const allocated = s.profile.vehicles?.[0];
-		return `<section class="panel"><div class="section-title"><h2>Duty ON / OFF</h2><span class="badge">● Duty OFF</span></div><form id="duty-form"><div class="form-grid"><div class="allocated-vehicle"><strong>Allocated Vehicle</strong><p>${esc(
+		return `<section class="panel"><div class="section-title"><h2>Duty ON / OFF</h2><span class="badge">● Duty OFF</span></div><form id="duty-form" novalidate><div class="form-grid"><div class="allocated-vehicle"><strong>Allocated Vehicle${requiredMark}</strong><p>${esc(
 			allocated?.registration_number || "No vehicle allocated"
 		)}</p><small>${esc(s.profile.employee_name)}</small>${
 			allocated?.validation_error
@@ -827,16 +919,16 @@
 				: ""
 		}<input type="hidden" name="vehicle" value="${esc(
 			allocated?.registration_number || ""
-		)}"><button type="button" data-add-vehicle>Add Vehicle</button></div><div class="duty-location"><strong>Current Location</strong><div data-duty-location role="status">Fetching your current location…</div><button type="button" data-refresh-location hidden>Retry Location</button></div>${odometerFields(
+		)}"><button type="button" data-add-vehicle>Add Vehicle</button></div><div class="duty-location"><strong>Current Location${requiredMark}</strong><div data-duty-location role="status">Fetching your current location…</div><button type="button" data-refresh-location hidden>Retry Location</button></div>${odometerFields(
 			"start"
-		)}</div><button class="primary" type="submit" id="start-duty" disabled>Duty ON</button><span class="hint"> GPS permission is required.</span></form><dialog id="vehicle-dialog"><form id="vehicle-form" method="dialog"><div class="section-title"><h3>Add Vehicle</h3><button type="button" data-cancel-vehicle aria-label="Close Add Vehicle">×</button></div><p>Salesperson: <strong>${esc(
+		)}</div><button class="primary" type="submit" id="start-duty">Duty ON</button><span class="hint"> GPS permission is required.</span></form><dialog id="vehicle-dialog"><form id="vehicle-form" method="dialog"><div class="section-title"><h3>Add Vehicle</h3><button type="button" data-cancel-vehicle aria-label="Close Add Vehicle">×</button></div><p>Salesperson: <strong>${esc(
 			s.profile.employee_name
 		)}</strong></p>${field(
 			"Vehicle Number",
 			"registration_number",
 			"text",
 			"required"
-		)}<label>Fuel Type<select name="fuel_type" required><option>Petrol</option><option>Diesel</option><option>CNG</option></select></label>${[
+		)}<label>Fuel Type${requiredMark}<select name="fuel_type" required><option>Petrol</option><option>Diesel</option><option>CNG</option></select></label>${[
 			["insurance", "Insurance"],
 			["puc", "PUC"],
 			["rc", "RC"],
@@ -844,7 +936,7 @@
 		]
 			.map(
 				([key, label]) =>
-					`<input type="hidden" name="${key}_available" value="0"><label class="dsr-checkbox-option"><input type="checkbox" name="${key}_available" value="1" required><span>${label} Available</span></label>`
+					`<input type="hidden" name="${key}_available" value="0"><label class="dsr-checkbox-option"><input type="checkbox" name="${key}_available" value="1" required><span>${label} Available${requiredMark}</span></label>`
 			)
 			.join("")}${field("Insurance Expiry (optional)", "insurance_expiry", "date")}${field(
 			"PUC Expiry (optional)",
@@ -870,20 +962,20 @@
 					(d ? s.data?.available_cash : null) ?? s.profile.official_opening_balance
 				),
 			],
-			["Total Distance", `${Number(d?.verified_km || 0).toFixed(2)} KM`],
+			["Total Distance", journeyDistance(journeyKM(d))],
 			["Total Time", "<span data-duration>0 min</span>"],
-			["Fuel Cost", money(d ? s.data?.fuel_reimbursement || 0 : 0)],
+			["Fuel Cost", fuelDisplay(d)],
 		]
 			.map(
 				([title, value]) =>
 					`<section class="metric"><span>${title}</span><strong${
 						title === "Fuel Cost" ? " data-fuel-cost" : ""
 					}>${value}</strong>${
-						title === "Fuel Cost" ? "<small>Verified KM × fuel rate</small>" : ""
+						title === "Fuel Cost" ? "<small>Journey KM × fuel rate · estimate until Duty OFF</small>" : ""
 					}${
 						title === "Total Distance"
-							? `<small>Verified · Estimated tracked distance: ${Number(
-									d?.estimated_km || d?.verified_km || 0
+							? `<small>Verified GPS distance: ${Number(
+									d?.verified_km || 0
 							  ).toFixed(2)} KM</small>`
 							: ""
 					}</section>`
@@ -1234,17 +1326,17 @@
 		const pending = pendingPhotoLocation();
 		return `<h3>Photo and Visit Details</h3><p><strong>Photo time:</strong> ${
 			photo ? date(photo.captured_at) : "Upload a shop photo first"
-		}</p><p><strong>Location:</strong> <span data-visit-location-label>${
+		}</p><p><strong>Location:</strong> <span data-visit-location-label class="${pending ? "location-pending" : ""}">${
 			!photo
 				? "Captured after photo upload"
 				: pending
 				? s.photoLocationKey === `${v.name}:${photo?.name}`
 					? "Fetching live location…"
 					: "Location pending"
-				: "Live location recorded"
+				: Number(photo?.accuracy || 0) > 50 ? "Approximate location recorded" : "Live location recorded"
 		}</span></p><div data-duty-location></div>${
 			pending && s.photoLocationKey !== `${v.name}:${photo?.name}`
-				? button("Retry Location", "photo-location")
+				? button("Retry Location", "photo-location", false, "location-retry")
 				: ""
 		}<p><strong>GPS accuracy:</strong> ${
 			photo && !pending
@@ -1602,6 +1694,8 @@
 			: "";
 	}
 	function render() {
+		s.routeCleanup?.();
+		s.routeCleanup = null;
 		stopCamera();
 		if (partyItemsOnly()) {
 			root.innerHTML = `<main class="dsr-main dsr-party-items-page"><div id="dsr-error" role="alert" ${
@@ -1723,7 +1817,7 @@
 				s.profile.employee_name || ""
 			)}</span></div><aside id="location-required" class="location-required" role="alert" ${
 				s.locationRequired ? "" : "hidden"
-			}><strong>Keep location ON — your duty is ON.</strong><p>Location must remain enabled throughout your duty. Turn on your device Location and allow Location permission for Smart DSR. If you have finished work, complete Duty OFF.</p><button type="button" data-action="restore-location">Retry Location</button></aside><div id="dsr-error" role="alert" ${
+			}><strong>Keep location ON — your duty is ON.</strong><p>Keep Smart DSR open with the screen unlocked throughout your duty. Turn on your device Location and allow Location permission for Smart DSR. If you have finished work, complete Duty OFF.</p><button type="button" data-action="restore-location">Retry Location</button></aside><div id="dsr-error" role="alert" ${
 				s.error ? "" : "hidden"
 			}>${esc(s.error)}</div>${
 				s.details
@@ -1745,6 +1839,7 @@
 		}
 		root.querySelector("main").prepend(root.querySelector("#dsr-error"));
 		bind();
+
 		tick();
 	}
 	function tick() {
@@ -1799,31 +1894,33 @@
 			overlay.hidden = true;
 		}
 	}
+	function showErrorPopup(messages, title = "Unable to complete action") {
+		let dialog = root.querySelector("#dsr-error-dialog");
+		if (!dialog) {
+			dialog = document.createElement("dialog");
+			dialog.id = "dsr-error-dialog";
+			dialog.setAttribute("aria-labelledby", "dsr-error-title");
+			dialog.setAttribute("aria-describedby", "dsr-error-details");
+			root.append(dialog);
+		}
+		dialog.onclose = null;
+		dialog.innerHTML = `<div class="section-title"><h2 id="dsr-error-title">${esc(title)}</h2><button type="button" data-error-close aria-label="Close">×</button></div><div id="dsr-error-details" class="duty-validation"><p>Please review the following:</p><ul>${messages
+			.map((message) => `<li>${esc(message)}</li>`)
+			.join("")}</ul></div><div class="actions"><button type="button" class="primary" data-error-ok autofocus>OK, Go Back</button></div>`;
+		dialog.querySelectorAll("[data-error-close], [data-error-ok]").forEach((button) => {
+			button.onclick = () => dialog.close();
+		});
+		if (!dialog.open) dialog.showModal();
+		return dialog;
+	}
 	function error(e) {
-		s.error = e.message || "Something went wrong. Please try again.";
-		let n = root.querySelector("#dsr-error");
-		if (!n) {
-			n = document.createElement("div");
-			n.id = "dsr-error";
-			n.setAttribute("role", "alert");
-		}
-		(root.querySelector("main") || root).prepend(n);
-		n.hidden = false;
-		n.textContent = s.error;
-		const dialog = root.querySelector("dialog[open]");
-		if (dialog) {
-			let banner = dialog.querySelector(".dsr-dialog-error");
-			if (!banner) {
-				banner = document.createElement("div");
-				banner.className = "dsr-dialog-error";
-				banner.setAttribute("role", "alert");
-				dialog.prepend(banner);
-			}
-			banner.textContent = s.error;
-			banner.hidden = false;
-			dialog.scrollTop = 0;
-		}
-		window.scrollTo({ top: 0, left: 0, behavior: "instant" });
+		s.error = e.name === "NotAllowedError"
+			? "Camera permission is blocked. Allow camera access for this site and try again."
+			: e.message || "Something went wrong. Please try again.";
+		root.querySelectorAll("#dsr-error, .dsr-dialog-error, p[role='alert']").forEach((node) => {
+			node.hidden = true;
+		});
+		showErrorPopup([s.error]);
 	}
 
 	async function run(fn, { loading = true } = {}) {
@@ -2224,7 +2321,13 @@
 		order: async () => {
 			const ref = await api("order_return_reference", { activity: visitId() });
 			sessionStorage.setItem("dsr-order-return", JSON.stringify(ref));
-			window.top.location.assign("/app/sales-order/new-sales-order");
+			s.orderNavigation = true;
+			try {
+				window.top.location.assign("/app/sales-order/new-sales-order");
+			} catch (error) {
+				s.orderNavigation = false;
+				throw error;
+			}
 		},
 		submit: async () => {
 			const point = await gps({ action: "Submit Visit" });
@@ -2517,19 +2620,32 @@
 					selectedVehicle = form.elements.vehicle.value;
 					camera.reset();
 				}
-				const selected = s.profile.vehicles?.[0];
-				form.querySelector("#start-duty").disabled =
-					!s.dutyLocation ||
-					!form.elements.vehicle.value ||
-					selected?.validation_error ||
-					!form.elements.odometer_reading.checkValidity() ||
-					!camera.valid();
 			};
 			form.onsubmit = (e) => {
 				e.preventDefault();
 				run(async () => {
+					const messages = [];
+					const reading = form.elements.odometer_reading;
+					if (!form.elements.vehicle.value)
+						messages.push("Please add a vehicle before starting duty.");
+					else if (s.profile.vehicles?.[0]?.validation_error)
+						messages.push(s.profile.vehicles[0].validation_error);
+					if (reading.value === "")
+						messages.push("Please enter Starting Meter (KM).");
+					else if (!reading.checkValidity())
+						messages.push("Starting Meter (KM) must be a valid number of 0 or more, with up to two decimal places.");
 					if (!camera.valid())
-						throw Error("Capture the starting meter photo before Duty ON.");
+						messages.push("Starting meter photo is not uploaded. Please capture a live meter photo.");
+					if (!s.dutyLocation)
+						messages.push("Current location is required. Allow location access and click Retry Location.");
+					if (messages.length) {
+						const dialog = showErrorPopup(messages, "Unable to start duty");
+						dialog.querySelector(".duty-validation").setAttribute("data-duty-on-error", "");
+						dialog.onclose = () => {
+							if (!reading.checkValidity()) reading.focus();
+						};
+						return;
+					}
 					const data = new FormData(form);
 					const point = await gps();
 					await showDutyLocation(form, point);
@@ -2578,6 +2694,8 @@
 				const wasActive = active();
 				s.data = await api("refresh_expenses", { duty: duty().name });
 				if (wasActive !== active()) return load();
+				const distance = root.querySelectorAll(".metric strong")[2];
+				if (distance) distance.textContent = journeyDistance(journeyKM(duty()));
 				root.querySelectorAll(".summary-cards .metric").forEach((card) => {
 					if (card.querySelector("span")?.textContent === "Closing Balance")
 						card.querySelector("strong").textContent = cashDisplay(
@@ -2585,7 +2703,7 @@
 						);
 				});
 				const cost = root.querySelector("[data-fuel-cost]");
-				if (cost) cost.textContent = money(s.data.fuel_reimbursement || 0);
+				if (cost) cost.textContent = fuelDisplay(duty());
 				const night = root.querySelector("#night-stay");
 				if (night) {
 					night.outerHTML = nightStaySection();

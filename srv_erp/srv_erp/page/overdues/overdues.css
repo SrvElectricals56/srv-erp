@@ -44,3 +44,5 @@
 .overdues-page .overdues-filters .frappe-control { margin-bottom: 0; }
 .overdues-page .overdues-filter-actions { flex-wrap: wrap; }
 .overdues-page .overdues-filter-actions button { white-space: nowrap; }
+
+.overdues-page .overdues-age-label { display: block; margin-top: 10px; color: var(--text-muted); font-size: 12px; }

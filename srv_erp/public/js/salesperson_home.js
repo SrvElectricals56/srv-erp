@@ -6,6 +6,15 @@
 	} catch (_) {
 		// Keep the fallback when optional cached data or error details are unavailable.
 	}
+	// Install before Desk starts its first route. Workspace loading rebuilds its
+	// lookup map, so Sales Home must not depend on a synthetic entry in that map.
+	const convertRoute = frappe.router.convert_to_standard_route;
+	frappe.router.convert_to_standard_route = async function (route) {
+		if (frappe.boot.salesperson_home && route.length === 1 && route[0] === "home") {
+			return ["Workspaces", "Home"];
+		}
+		return convertRoute.call(this, route);
+	};
 	$(document).on("app_ready", () => {
 		if (!frappe.boot.salesperson_home) return;
 		setupDsrNotifications();
@@ -19,6 +28,16 @@
 		$(".navbar .navbar-collapse > .navbar-nav")
 			.last()
 			.prepend($('<li class="nav-item salesperson-home-nav">').append(homeLink));
+		homeLink.on("click", (event) => {
+			if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+			event.preventDefault();
+			event.stopImmediatePropagation();
+			if (isHome() && frappe.workspace) {
+				frappe.workspace.show();
+			} else {
+				frappe.set_route("home");
+			}
+		});
 		const original = frappe.views.Workspace.prototype.show;
 		frappe.views.Workspace.prototype.show = function () {
 			this.body.children(".salesperson-home").remove();
@@ -49,11 +68,38 @@
 						""
 					)}</div><div class="salesperson-home-status" role="status"></div><div class="salesperson-home-grid"></div>`
 			);
+			const balancePreference = "srv_erp.home.hide_balances:" + (frappe.session?.user || "user");
+			["Opening Balance", "Closing Balance"].forEach((label) => {
+				const value = panel.find(`[data-metric="${label}"]`);
+				const card = value.closest(".salesperson-home-metric");
+				const preference = balancePreference + ":" + label;
+				let hidden = false;
+				try {
+					hidden = (localStorage.getItem(preference) ?? localStorage.getItem(balancePreference)) === "1";
+				} catch (_) { /* Browser storage may be unavailable. */ }
+				const mask = $('<strong class="salesperson-balance-mask" hidden aria-label="Balance hidden">••••••</strong>').insertAfter(value);
+				const toggle = $('<button type="button" class="salesperson-reward-eye salesperson-balance-eye"></button>').appendTo(card);
+				function update() {
+					value.prop("hidden", hidden);
+					mask.prop("hidden", !hidden);
+					const action = __(hidden ? "Show {0}" : "Hide {0}", [__(label)]);
+					toggle.attr({ "aria-label": action, title: action, "aria-pressed": String(hidden) });
+					toggle.html(`<svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/>${hidden ? '<path d="m3 3 18 18"/>' : ''}</svg>`);
+				}
+				toggle.on("click", () => {
+					hidden = !hidden;
+					try {
+						localStorage.setItem(preference, hidden ? "1" : "0");
+					} catch (_) { /* Keep the current choice for this Home view. */ }
+					update();
+				});
+				update();
+			});
 			const rewardCard = panel
 				.find('[data-metric="Total Earn Points"]')
 				.closest(".salesperson-home-metric");
 			$(
-				'<button type="button" class="salesperson-reward-eye" aria-label="View reward point calculation" title="View reward point calculation"><svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg></button>'
+				'<button type="button" class="salesperson-reward-eye" aria-label="Reward point information" title="Reward point information"><svg viewBox="0 0 24 24" width="21" height="21" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M12 1a11 11 0 1 0 0 22 11 11 0 0 0 0-22Zm0 4a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3Zm-2 5h3v7h1v2h-4v-2h1v-5h-1v-2Z"/></svg></button>'
 			)
 				.appendTo(rewardCard)
 				.on("click", () => {

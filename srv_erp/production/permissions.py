@@ -44,10 +44,15 @@ def entry_query(user=None):
 		return _company_condition(table, user)
 	allowed = assignment_query(user)
 	return (
-		f"((EXISTS (SELECT 1 FROM `tabSRV Production Entry Item` i WHERE i.parent={table}.name) "
+		f"({table}.owner={frappe.db.escape(user)} AND {_company_condition(table, user)} "
+		f"AND NOT EXISTS (SELECT 1 FROM `tabSRV Production Entry Item` i WHERE i.parent={table}.name "
+		"AND COALESCE(i.assignment, '') != '')) OR "
+		f"((EXISTS (SELECT 1 FROM `tabSRV Production Entry Item` i WHERE i.parent={table}.name "
+		"AND COALESCE(i.assignment, '') != '') "
 		"AND NOT EXISTS (SELECT 1 FROM `tabSRV Production Entry Item` i "
 		"LEFT JOIN `tabSRV Production Assignment` ON `tabSRV Production Assignment`.name=i.assignment "
-		f"WHERE i.parent={table}.name AND (`tabSRV Production Assignment`.name IS NULL OR NOT ({allowed})))) "
+		f"WHERE i.parent={table}.name AND COALESCE(i.assignment, '') != '' "
+		f"AND (`tabSRV Production Assignment`.name IS NULL OR NOT ({allowed})))) "
 		f"OR (NOT EXISTS (SELECT 1 FROM `tabSRV Production Entry Item` i WHERE i.parent={table}.name) "
 		"AND EXISTS (SELECT 1 FROM `tabSRV Production Assignment` "
 		f"WHERE `tabSRV Production Assignment`.name={table}.assignment AND {allowed})))"
@@ -77,7 +82,15 @@ def entry_permission(doc, ptype, user=None, **kwargs):
 	if not names and doc.get("assignment"):
 		names.add(doc.assignment)
 	if not names:
-		return ptype == "create" and (is_planner(user) or SUPERVISOR in frappe.get_roles(user))
+		if not company_allowed(doc.company, user):
+			return False
+		if is_planner(user):
+			return True
+		return (
+			SUPERVISOR in frappe.get_roles(user)
+			and (ptype == "create" or doc.owner == user)
+			and ptype in ("create", "read", "select", "write", "submit", "print", "report", "export")
+		)
 	for name in names:
 		assignment = frappe.db.get_value(
 			"SRV Production Assignment", name, ["company", "supervisor"], as_dict=True

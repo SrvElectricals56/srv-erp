@@ -7,12 +7,20 @@ from frappe.utils import cint, flt
 
 def execute(filters=None):
 	filters = frappe._dict(filters or {})
+	# Ignore filter names from the removed alternate-UOM selector in saved URLs.
+	filters.pop("include_uoms", None)
+	filters.pop("include_uom", None)
+	display_uom = str(filters.pop("display_uom", "") or "").strip()
 	if not cint(filters.get("exclude_disabled_items", 1)):
 		columns, data = erpnext_execute(filters)
 		add_maximum_stock_data(data)
-		return add_maximum_stock_columns(columns), data
+		columns = add_maximum_stock_columns(columns)
+	else:
+		columns, data = SRVStockBalanceReport(filters).run()
 
-	return SRVStockBalanceReport(filters).run()
+	columns = add_default_uom_column(columns)
+	apply_default_uom_display(columns, data, display_uom)
+	return columns, data
 
 
 class SRVStockBalanceReport(StockBalanceReport):
@@ -58,6 +66,30 @@ def add_maximum_stock_columns(columns):
 	return columns
 
 
+def add_default_uom_column(columns):
+	"""Add one readable column showing each item's selected default UOM quantity."""
+	columns = [dict(column) for column in columns]
+	if any(column.get("fieldname") == "default_uom" for column in columns):
+		return columns
+
+	insert_at = len(columns)
+	for index, column in enumerate(columns):
+		if column.get("fieldname") == "stock_uom":
+			insert_at = index + 1
+			break
+
+	columns.insert(
+		insert_at,
+		{
+			"label": _("Default UOM"),
+			"fieldname": "default_uom",
+			"fieldtype": "Data",
+			"width": 120,
+		},
+	)
+	return columns
+
+
 def add_maximum_stock_data(rows):
 	item_codes = {row.get("item_code") for row in rows if row.get("item_code")}
 	max_by_item = get_maximum_stock_map(item_codes)
@@ -72,6 +104,49 @@ def add_maximum_stock_data(rows):
 		maximum_stock = max_by_item.get(item_code, 0.0)
 		row["maximum_stock"] = maximum_stock
 		row["over_max"] = 1 if maximum_stock and total_by_item.get(item_code, 0.0) > maximum_stock else 0
+
+	return rows
+
+
+def apply_default_uom_display(columns, rows, selected_uom=None):
+	"""Populate the Default UOM column without changing native stock quantities."""
+	item_codes = {row.get("item_code") for row in rows if row.get("item_code")}
+	if not item_codes:
+		return rows
+
+	conversion_filters = {
+		"parenttype": "Item",
+		"parent": ("in", sorted(item_codes)),
+		"conversion_factor": (">", 0),
+	}
+	if selected_uom:
+		conversion_filters["uom"] = selected_uom
+	else:
+		conversion_filters["is_default_uom"] = 1
+
+	conversion_rows = frappe.get_all(
+		"UOM Conversion Detail",
+		filters=conversion_filters,
+		fields=["parent", "uom", "conversion_factor"],
+	)
+	conversion_by_item = {
+		row.parent: (row.uom, flt(row.conversion_factor))
+		for row in conversion_rows
+		if row.uom and flt(row.conversion_factor) > 0
+	}
+	for row in rows:
+		default = conversion_by_item.get(row.get("item_code"))
+		if not default:
+			default = (row.get("stock_uom"), 1)
+
+		default_uom, conversion_factor = default
+		base_qty = row.get("bal_qty")
+		if base_qty is None:
+			row["default_uom"] = default_uom
+			continue
+
+		default_qty = flt(base_qty) / conversion_factor
+		row["default_uom"] = f"{default_qty:g} {default_uom}"
 
 	return rows
 

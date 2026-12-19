@@ -3,6 +3,7 @@ from frappe.custom.doctype.custom_field.custom_field import create_custom_fields
 
 
 def execute():
+	setup_admin_closing_adjustment()
 	frappe.reload_doc("srv_erp", "doctype", "dsr_cash_ledger", force=True)
 	setup_automatic_meal_expenses()
 	setup_administrator_panel()
@@ -108,13 +109,15 @@ def backfill_user_accounts(types):
 
 
 def setup_administrator_panel():
+	from .access import SMART_DSR_ROLE
 	from .admin_permissions import ADMIN_ROLE, FINANCE_ROLE
 
-	for role in {ADMIN_ROLE, FINANCE_ROLE, "Sales Person"}:
+	for role in {ADMIN_ROLE, FINANCE_ROLE, SMART_DSR_ROLE, "Sales Person"}:
 		if not frappe.db.exists("Role", role):
 			frappe.get_doc({"doctype": "Role", "role_name": role, "desk_access": 1}).insert(
 				ignore_permissions=True
 			)
+	frappe.reload_doc("srv_erp", "page", "smart_dsr")
 	frappe.reload_doc("srv_erp", "doctype", "dsr_admin_audit")
 	frappe.reload_doc("srv_erp", "doctype", "dsr_dealer_activity")
 	frappe.reload_doc("srv_erp", "doctype", "dsr_duty_session")
@@ -168,3 +171,25 @@ def setup_automatic_meal_expenses():
 			"automatic_meal_expenses_from",
 			datetime.now(ZoneInfo("Asia/Kolkata")).date().isoformat(),
 		)
+
+
+def setup_admin_closing_adjustment():
+	"""Add the legacy DSR closing correction without rewriting historical balances."""
+	create_custom_fields(
+		{
+			"DSR": [
+				{
+					"fieldname": "admin_closing_adjustment",
+					"label": "Closing Balance Adjustment",
+					"fieldtype": "Currency",
+					"insert_after": "closing_balance",
+					"default": "0",
+					"read_only": 1,
+					"allow_on_submit": 1,
+					"no_copy": 1,
+					"description": "Audited Administrator adjustment used to reconcile the closing balance.",
+				}
+			]
+		},
+		update=True,
+	)

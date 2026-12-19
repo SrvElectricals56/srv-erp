@@ -1,0 +1,5 @@
+.dsr-route-section { margin: 18px 0; padding: 16px; border: 1px solid var(--dsr-border, #dfe3e8); border-radius: 10px; background: var(--card-bg, #fff); min-width: 0; }
+.dsr-route-section h3 { margin: 0 0 12px; }
+.dsr-route-map { height: 380px; width: 100%; margin: 12px 0; border-radius: 8px; }
+.dsr-route-toolbar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
+@media (max-width: 600px) { .dsr-route-map { height: 280px; } }
