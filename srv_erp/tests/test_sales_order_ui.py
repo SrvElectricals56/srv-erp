@@ -1,3 +1,4 @@
+import json
 from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import call, patch
@@ -14,6 +15,7 @@ from srv_erp.selling.sales_order_ui import (
 	configure_sales_order_pending_qty_field,
 	get_sales_order_item_stock,
 	set_sales_order_ui_defaults,
+	sync_sales_order_current_stock_grid_template,
 )
 
 
@@ -48,33 +50,69 @@ class TestSalesOrderUI(TestCase):
 		)
 		frappe.db.set_single_value.assert_called_once_with("SRV Settings", SHOW_PENDING_QTY_SETTING, 1)
 
+	@patch("srv_erp.selling.sales_order_ui.sync_sales_order_current_stock_grid_template")
 	@patch("srv_erp.selling.sales_order_ui.frappe.clear_cache")
 	@patch("srv_erp.selling.sales_order_ui.create_custom_fields")
-	def test_current_stock_column_is_virtual_and_settings_controlled(self, create_custom_fields, clear_cache):
+	def test_current_stock_column_is_virtual_and_settings_controlled(
+		self, create_custom_fields, clear_cache, sync_grid
+	):
 		configure_sales_order_current_stock_field(1)
 
 		field = create_custom_fields.call_args.args[0]["Sales Order Item"][0]
 		self.assertEqual(field["fieldname"], CURRENT_STOCK_FIELD)
 		self.assertEqual((field["is_virtual"], field["hidden"], field["in_list_view"]), (1, 0, 1))
+		sync_grid.assert_called_once_with(1)
 		clear_cache.assert_called_once_with(doctype="Sales Order Item")
 
-	@patch(
-		"erpnext.stock.doctype.warehouse.warehouse.get_child_warehouses",
-		return_value=["Main - S", "Shelf - S"],
-	)
 	@patch("srv_erp.selling.sales_order_ui.frappe")
-	def test_current_stock_is_calculated_live_for_row_warehouse(self, frappe, _get_children):
+	def test_current_stock_is_calculated_live_across_company_warehouses(self, frappe):
 		frappe.session.user = "stock@example.com"
 		frappe.has_permission.return_value = True
-		frappe.parse_json.return_value = [{"name": "ROW-1", "item_code": "ITEM-1", "warehouse": "Main - S"}]
-		frappe.get_all.return_value = [
-			SimpleNamespace(item_code="ITEM-1", warehouse="Main - S", actual_qty=5),
-			SimpleNamespace(item_code="ITEM-1", warehouse="Shelf - S", actual_qty=3),
+		frappe.parse_json.return_value = [{"name": "ROW-1", "item_code": "ITEM-1"}]
+		frappe.get_all.side_effect = [
+			["Stores - S", "Finished Goods - S"],
+			[
+				SimpleNamespace(item_code="ITEM-1", warehouse="Stores - S", actual_qty=0),
+				SimpleNamespace(item_code="ITEM-1", warehouse="Finished Goods - S", actual_qty=148),
+			],
 		]
 
-		stock = get_sales_order_item_stock.__wrapped__("[]")
+		stock = get_sales_order_item_stock.__wrapped__("[]", company="SRV Electricals")
 
-		self.assertEqual(stock, {"ROW-1": 8.0})
+		self.assertEqual(stock, {"ROW-1": 148.0})
+
+	@patch("srv_erp.grid_column_templates.clear_grid_column_template_boot_cache")
+	@patch("srv_erp.grid_column_templates.get_grid_column_templates")
+	@patch("srv_erp.selling.sales_order_ui.frappe.db.set_single_value")
+	def test_sync_current_stock_grid_template_adds_and_removes_column(
+		self, set_single_value, get_templates, clear_boot_cache
+	):
+		get_templates.return_value = {
+			"Sales Order": {
+				"Sales Order Item": [
+					{"fieldname": "item_code", "columns": 2},
+					{"fieldname": "qty", "columns": 1},
+					{"fieldname": "rate", "columns": 1},
+				]
+			}
+		}
+
+		sync_sales_order_current_stock_grid_template(1)
+
+		saved_json = set_single_value.call_args.args[2]
+		cols = json.loads(saved_json)["Sales Order"]["Sales Order Item"]
+		self.assertEqual(
+			[c["fieldname"] for c in cols],
+			["item_code", "qty", CURRENT_STOCK_FIELD, "rate"],
+		)
+		clear_boot_cache.assert_called_once()
+
+		get_templates.return_value = json.loads(saved_json)
+		sync_sales_order_current_stock_grid_template(0)
+		disabled_cols = json.loads(set_single_value.call_args.args[2])["Sales Order"][
+			"Sales Order Item"
+		]
+		self.assertEqual([c["fieldname"] for c in disabled_cols], ["item_code", "qty", "rate"])
 
 	@patch("srv_erp.selling.sales_order_ui.frappe.clear_cache")
 	@patch("srv_erp.selling.sales_order_ui.frappe.make_property_setter")

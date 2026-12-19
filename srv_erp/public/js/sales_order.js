@@ -423,7 +423,7 @@ function refresh_current_stock(frm) {
 	}
 
 	const rows = (frm.doc.items || [])
-		.filter((row) => row.name && row.item_code && row.warehouse)
+		.filter((row) => row.name && row.item_code)
 		.map((row) => ({
 			name: row.name,
 			item_code: row.item_code,
@@ -431,6 +431,10 @@ function refresh_current_stock(frm) {
 		}));
 
 	if (!rows.length) {
+		(frm.doc.items || []).forEach((row) => {
+			row[sales_order_current_stock_field] = 0;
+			refresh_field(sales_order_current_stock_field, row.name, "items");
+		});
 		return;
 	}
 
@@ -440,7 +444,7 @@ function refresh_current_stock(frm) {
 
 	frappe.call({
 		method: "srv_erp.selling.sales_order_ui.get_sales_order_item_stock",
-		args: { rows },
+		args: { rows, company: frm.doc.company || null },
 
 		callback: (response) => {
 			if (request_id !== frm.__srv_current_stock_request_id) {
@@ -469,10 +473,35 @@ function has_sales_order_items(frm) {
 }
 
 function toggle_sales_order_brand_filter_lock(frm) {
-	if (!frm?.doc || typeof frm.set_df_property !== "function") {
+	if (!frm?.doc) {
 		return;
 	}
-	frm.set_df_property(sales_order_brand_field, "read_only", has_sales_order_items(frm) ? 1 : 0);
+	const has_items = has_sales_order_items(frm);
+	const field =
+		frm.get_field?.(sales_order_brand_field) ||
+		frm.fields_dict?.[sales_order_brand_field];
+
+	if (!field) {
+		return;
+	}
+
+	// Frappe hides read-only fields that have no value (status === "None").
+	// Disable the Link input and action button directly so Select Brand stays visible.
+	if (field.df && cint(field.df.read_only) && frm.doc.docstatus === 0) {
+		frm.set_df_property?.(sales_order_brand_field, "read_only", 0);
+	}
+
+	if (field.$input) {
+		field.$input.prop("disabled", has_items);
+		field.$input.attr("aria-disabled", has_items ? "true" : "false");
+	}
+	if (has_items && field.awesomplete?.close) {
+		field.awesomplete.close();
+	}
+	field.$input_area
+		?.find?.(".link-btn")
+		?.toggleClass?.("disabled", has_items)
+		?.css?.("pointer-events", has_items ? "none" : "");
 }
 
 function setup_sales_order_brand_filter(frm) {
@@ -978,6 +1007,7 @@ function render_customer_approved_order_alert(frm, { toast = false } = {}) {
 	}
 
 	const full_html = `${message}${links_html ? ` ${links_html}` : ""}`;
+	frm.dashboard?.clear_headline?.();
 	frm.dashboard?.set_headline_alert?.(full_html, color, true);
 	frm.__srv_customer_approved_headline_shown = true;
 
@@ -1021,6 +1051,7 @@ async function refresh_customer_approved_order_status(frm, { toast = false } = {
 			},
 		});
 	} catch (_) {
+		refresh_sales_order_item_approval_indicator(frm);
 		return;
 	}
 
@@ -1046,9 +1077,7 @@ async function refresh_customer_approved_order_status(frm, { toast = false } = {
 	}
 
 	if (count > 0) {
-		const is_first_for_pair =
-			frm.__srv_alerted_approved_customer !== `${customer}:${count}`;
-		render_customer_approved_order_alert(frm, { toast: toast || is_first_for_pair });
+		render_customer_approved_order_alert(frm, { toast });
 		return;
 	}
 
@@ -1070,6 +1099,8 @@ function refresh_sales_order_item_approval_indicator(frm) {
 	// the user has explicitly sent the saved order for review.
 	if (!frm.doc.custom_order_sent_for_review)
 		return;
+
+	frm.dashboard?.clear_headline?.();
 
 	const items = get_items_requiring_approval(frm);
 	const required = items.length > 0;
@@ -1176,12 +1207,14 @@ frappe.ui.form.on("Sales Order", {
 	},
 	onload_post_render(frm) {
 		// Run after the legacy selling controller has installed its default queries.
-		frappe.after_ajax(() => setup_sales_order_brand_filter(frm));
+		frappe.after_ajax(() => {
+			setup_sales_order_brand_filter(frm);
+			toggle_sales_order_brand_filter_lock(frm);
+		});
 	},
 	refresh(frm) {
 		setup_sales_order_productivity_actions(frm);
 		refresh_closed_sales_order_indicator(frm);
-		refresh_sales_order_item_approval_indicator(frm);
 		refresh_sales_order_delivery_indicator(frm);
 		refresh_current_stock(frm);
 		setup_delivery_item_filter(frm);
@@ -1192,15 +1225,21 @@ frappe.ui.form.on("Sales Order", {
 		setup_order_discount_input_commit(frm);
 		hide_standard_sales_order_totals(frm);
 		render_order_discount_breakdown(frm);
+		if (!frm.doc.customer) {
+			refresh_sales_order_item_approval_indicator(frm);
+		}
 		void refresh_customer_approved_order_status(frm);
 	},
 	srv_order_review_ready(frm) {
-		refresh_sales_order_item_approval_indicator(frm);
-		void refresh_customer_approved_order_status(frm, { toast: true });
+		void refresh_customer_approved_order_status(frm);
 	},
 
 	customer(frm) {
 		void refresh_customer_approved_order_status(frm, { toast: true });
+	},
+
+	company(frm) {
+		schedule_current_stock_refresh(frm);
 	},
 
 	async brand_filter(frm) {

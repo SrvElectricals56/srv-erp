@@ -93,8 +93,8 @@
    "label": "Show Pending Qty in Sales Order"
   },
   {
-   "default": "0",
-   "description": "Show live stock for each item and warehouse in the Sales Order Items grid. The value is calculated when the form loads and is not stored in Sales Order Item.",
+   "default": "1",
+   "description": "Show live available stock across company warehouses in the Sales Order Items grid. The value is calculated when the form loads and is not stored in Sales Order Item.",
    "fieldname": "show_current_stock_in_sales_order",
    "fieldtype": "Check",
    "label": "Show Current Stock in Sales Order"

@@ -38,3 +38,4 @@ srv_erp.patches.sync_variant_uoms
 
 srv_erp.patches.zero_order_discount_defaults
 srv_erp.patches.add_sales_order_discount_table
+srv_erp.patches.enable_sales_order_current_stock_column

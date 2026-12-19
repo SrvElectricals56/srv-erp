@@ -1,3 +1,5 @@
+import json
+
 import frappe
 from frappe.custom.doctype.custom_field.custom_field import create_custom_fields
 from frappe.utils import cint, flt
@@ -14,7 +16,7 @@ def set_sales_order_ui_defaults():
 	if frappe.db.get_single_value("SRV Settings", SHOW_PENDING_QTY_SETTING) is None:
 		frappe.db.set_single_value("SRV Settings", SHOW_PENDING_QTY_SETTING, 1)
 	if frappe.db.get_single_value("SRV Settings", SHOW_CURRENT_STOCK_SETTING) is None:
-		frappe.db.set_single_value("SRV Settings", SHOW_CURRENT_STOCK_SETTING, 0)
+		frappe.db.set_single_value("SRV Settings", SHOW_CURRENT_STOCK_SETTING, 1)
 
 
 def configure_sales_order_note_fields():
@@ -93,6 +95,60 @@ def configure_sales_order_pending_qty_field(enabled=None):
 	frappe.clear_cache(doctype="Sales Order Item")
 
 
+def sync_sales_order_current_stock_grid_template(enabled):
+	from srv_erp.grid_column_templates import (
+		TEMPLATES_FIELD,
+		clear_grid_column_template_boot_cache,
+		get_grid_column_templates,
+	)
+
+	templates = get_grid_column_templates()
+	parent_templates = templates.get("Sales Order") or {}
+	columns = [dict(col) for col in (parent_templates.get("Sales Order Item") or [])]
+	if not columns:
+		return
+
+	if enabled:
+		if not any(col.get("fieldname") == CURRENT_STOCK_FIELD for col in columns):
+			qty_index = next(
+				(i for i, col in enumerate(columns) if col.get("fieldname") in ("stock_qty", "qty")),
+				len(columns) - 1,
+			)
+			columns.insert(qty_index + 1, {"fieldname": CURRENT_STOCK_FIELD, "columns": 1})
+			total_width = sum(max(cint(col.get("columns") or 1), 1) for col in columns)
+			while total_width > 10:
+				reducible = next(
+					(
+						col
+						for col in columns
+						if col.get("fieldname") != CURRENT_STOCK_FIELD and cint(col.get("columns") or 1) > 1
+					),
+					None,
+				)
+				if reducible:
+					reducible["columns"] = cint(reducible.get("columns") or 1) - 1
+					total_width -= 1
+					continue
+				for i in range(len(columns) - 1, -1, -1):
+					if columns[i].get("fieldname") != CURRENT_STOCK_FIELD:
+						total_width -= max(cint(columns[i].get("columns") or 1), 1)
+						columns.pop(i)
+						break
+				else:
+					break
+	else:
+		columns = [col for col in columns if col.get("fieldname") != CURRENT_STOCK_FIELD]
+
+	parent_templates["Sales Order Item"] = columns
+	templates["Sales Order"] = parent_templates
+	frappe.db.set_single_value(
+		"SRV Settings",
+		TEMPLATES_FIELD,
+		json.dumps(templates, separators=(",", ":"), sort_keys=True),
+	)
+	clear_grid_column_template_boot_cache()
+
+
 def configure_sales_order_current_stock_field(enabled=None):
 	"""Create a virtual grid field, so current stock is never stored on an order item."""
 	if enabled is None:
@@ -105,7 +161,7 @@ def configure_sales_order_current_stock_field(enabled=None):
 				{
 					"allow_on_submit": 1,
 					"columns": 1,
-					"description": "Live stock in the row warehouse, including child warehouses.",
+					"description": "Live available stock across company warehouses. Not stored in Sales Order Item.",
 					"fieldname": CURRENT_STOCK_FIELD,
 					"fieldtype": "Float",
 					"hidden": 0 if enabled else 1,
@@ -120,12 +176,13 @@ def configure_sales_order_current_stock_field(enabled=None):
 		},
 		update=True,
 	)
+	sync_sales_order_current_stock_grid_template(enabled)
 	frappe.clear_cache(doctype="Sales Order Item")
 
 
 @frappe.whitelist()
-def get_sales_order_item_stock(rows):
-	"""Return live stock by client row name without persisting it on Sales Order Item."""
+def get_sales_order_item_stock(rows, company=None):
+	"""Return live available stock by client row name without persisting it on Sales Order Item."""
 	if frappe.session.user == "Guest" or not frappe.has_permission("Sales Order", ptype="read"):
 		frappe.throw("Not permitted", frappe.PermissionError)
 
@@ -138,35 +195,29 @@ def get_sales_order_item_stock(rows):
 	valid_rows = [
 		row
 		for row in rows
-		if isinstance(row, dict) and row.get("name") and row.get("item_code") and row.get("warehouse")
+		if isinstance(row, dict) and row.get("name") and row.get("item_code")
 	]
 	if not valid_rows:
 		return {}
 
-	from erpnext.stock.doctype.warehouse.warehouse import get_child_warehouses
+	item_codes = sorted({row["item_code"] for row in valid_rows})
+	bin_filters = {"item_code": ["in", item_codes]}
+	if company:
+		warehouses = frappe.get_all("Warehouse", filters={"company": company}, pluck="name")
+		if not warehouses:
+			return {row["name"]: 0.0 for row in valid_rows}
+		bin_filters["warehouse"] = ["in", warehouses]
 
-	warehouse_members = {
-		warehouse: set(get_child_warehouses(warehouse))
-		for warehouse in {row["warehouse"] for row in valid_rows}
-	}
-	item_codes = {row["item_code"] for row in valid_rows}
-	all_warehouses = set().union(*warehouse_members.values())
 	bins = frappe.get_all(
 		"Bin",
-		filters={
-			"item_code": ["in", list(item_codes)],
-			"warehouse": ["in", list(all_warehouses)],
-		},
+		filters=bin_filters,
 		fields=["item_code", "warehouse", "actual_qty"],
 	)
 
-	stock_by_row = {}
-	for row in valid_rows:
-		warehouses = warehouse_members[row["warehouse"]]
-		stock_by_row[row["name"]] = sum(
-			flt(bin_row.actual_qty)
-			for bin_row in bins
-			if bin_row.item_code == row["item_code"] and bin_row.warehouse in warehouses
+	stock_by_item = {}
+	for bin_row in bins:
+		stock_by_item[bin_row.item_code] = stock_by_item.get(bin_row.item_code, 0.0) + flt(
+			bin_row.actual_qty
 		)
 
-	return stock_by_row
+	return {row["name"]: flt(stock_by_item.get(row["item_code"], 0.0)) for row in valid_rows}
