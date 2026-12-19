@@ -29,16 +29,20 @@ def sync_template_uoms(doc, method=None):
 	if doc.variant_of or not doc.has_variants:
 		return 0
 	previous = doc.get_doc_before_save()
-	if previous and uom_values(previous) == uom_values(doc):
+	previous_uoms = uom_values(previous) if previous else None
+	if previous_uoms == uom_values(doc):
 		return 0
-	return sync_variant_uoms(doc)
+	return sync_variant_uoms(doc, inherited_uoms=previous_uoms)
 
 
-def sync_variant_uoms(template):
+def sync_variant_uoms(template, inherited_uoms=None):
 	updated = 0
 	for name in frappe.get_all("Item", filters={"variant_of": template.name}, pluck="name"):
 		variant = frappe.get_doc("Item", name)
-		if uom_values(variant) == uom_values(template):
+		variant_uoms = uom_values(variant)
+		if inherited_uoms is not None and variant_uoms != inherited_uoms:
+			continue
+		if variant_uoms == uom_values(template):
 			continue
 		copy_uoms(template, variant)
 		# Item authorization covers its variants; normal validation still applies.

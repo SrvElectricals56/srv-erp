@@ -6,6 +6,7 @@ from srv_erp.item.variant_auto_creation import (
 	set_srv_settings_defaults,
 	sync_brand_master_values_to_attribute,
 )
+from srv_erp.item.uom_permissions import ensure_uom_admin_permissions
 from srv_erp.item.variant_field_sync import ensure_safety_stock_variant_independent
 from srv_erp.masters.setup import (
 	activate_dynamic_item_creation,
@@ -50,6 +51,7 @@ def before_migrate():
 
 
 def after_install():
+	ensure_uom_admin_permissions()
 	setup_user_occasion_fields()
 	setup_overdues_access()
 	configure_customer_group_required()
@@ -92,6 +94,7 @@ def after_install():
 
 
 def after_migrate():
+	ensure_uom_admin_permissions()
 	setup_user_occasion_fields()
 	setup_overdues_access()
 	configure_customer_group_required()
