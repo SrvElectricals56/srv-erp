@@ -47,11 +47,19 @@ ACTION_CANCEL = "Cancel"
 ACTION_SUBMIT = "Submit"
 
 
+def user_has_sales_order_approver_role(user=None) -> bool:
+	"""Check whether a user has the configured Sales Order approver role."""
+	user = user or frappe.session.user
+	return get_approver_role() in frappe.get_roles(user)
+
+
 def validate_sales_order_brand_approval(doc, method=None):
-	"""Only Administrator may submit brands other than SRV, including via API."""
-	if doc.get("brand_filter") != "SRV" and frappe.session.user != "Administrator":
+	"""Only the configured approver role may submit non-SRV brand orders."""
+	if doc.get("brand_filter") != "SRV" and not user_has_sales_order_approver_role():
 		frappe.throw(
-			_("Sales Orders for brands other than SRV require approval by Administrator."),
+			_("Sales Orders for brands other than SRV require the {0} role.").format(
+				frappe.bold(get_approver_role())
+			),
 			frappe.PermissionError,
 		)
 
@@ -113,9 +121,11 @@ def validate_customer_approved_order_limit(doc, method=None):
 			frappe.ValidationError,
 		)
 
-	if count >= 1 and frappe.session.user != "Administrator":
+	if count >= 1 and not user_has_sales_order_approver_role():
 		frappe.throw(
-			_("Cannot create more than one order for customer. Admin must approve the order"),
+			_("An existing approved order requires the {0} role to approve another order.").format(
+				frappe.bold(get_approver_role())
+			),
 			frappe.PermissionError,
 		)
 
@@ -148,9 +158,10 @@ def get_customer_approved_order_status(
 		)
 
 	is_admin = frappe.session.user == "Administrator"
+	can_approve = user_has_sales_order_approver_role()
 	visible_orders = []
 	for row in existing:
-		if is_admin or frappe.has_permission(SALES_ORDER, "read", doc=row["name"]):
+		if can_approve or frappe.has_permission(SALES_ORDER, "read", doc=row["name"]):
 			visible_orders.append(
 				{
 					"name": row["name"],
@@ -162,6 +173,7 @@ def get_customer_approved_order_status(
 	return {
 		"count": count,
 		"is_admin": is_admin,
+		"can_approve": can_approve,
 		"orders": visible_orders,
 	}
 

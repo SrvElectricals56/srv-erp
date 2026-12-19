@@ -70,7 +70,7 @@ WORKFLOW_TRANSITION_DEFAULTS = {
 def build_sales_order_item_approval_workflow(
 	approver_role: str, allow_self_approval: bool = False
 ) -> dict:
-	"""Let salespeople submit SRV; require Administrator review for other brands."""
+	"""Let salespeople submit SRV; route other brands to the configured approver role."""
 	self_approval = 1 if allow_self_approval else 0
 	return {
 		"doctype": "Workflow",
@@ -116,7 +116,6 @@ def build_sales_order_item_approval_workflow(
 				"condition": (
 					f'(doc.brand_filter != "SRV" or (doc.get("{CUSTOMER_APPROVED_ORDER_COUNT_FIELD}") or 0) == 1) '
 					f'and (doc.get("{CUSTOMER_APPROVED_ORDER_COUNT_FIELD}") or 0) < 2 '
-					'and frappe.session.user == "Administrator"'
 				),
 			},
 			{
@@ -127,7 +126,6 @@ def build_sales_order_item_approval_workflow(
 				"allow_self_approval": self_approval,
 				"condition": (
 					f'(doc.brand_filter != "SRV" or (doc.get("{CUSTOMER_APPROVED_ORDER_COUNT_FIELD}") or 0) >= 1) '
-					'and frappe.session.user == "Administrator"'
 				),
 			},
 			{
